@@ -79,11 +79,25 @@ echo The master API is starting. The local Windows worker uses worker.bat and th
 echo.
 
 if not exist "data" mkdir "data"
-if exist "data\app_secret.txt" (
-  set /p "EL_APP_SECRET="<"data\app_secret.txt"
-) else (
+if not exist "data\app_secret.txt" (
+  echo Generating a new application secret...
   for /f %%S in ('powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))"') do set "EL_APP_SECRET=%%S"
+  if not defined EL_APP_SECRET (echo ERROR: Could not generate EL_APP_SECRET. & pause & exit /b 1)
   >"data\app_secret.txt" echo !EL_APP_SECRET!
+) else (
+  for /f "usebackq delims=" %%S in ("data\app_secret.txt") do set "EL_APP_SECRET=%%S"
+)
+if not defined EL_APP_SECRET (
+  echo ERROR: data\app_secret.txt is empty or could not be read.
+  pause
+  exit /b 1
+)
+if not "!EL_APP_SECRET:~31,1!"=="" (
+  echo Application secret loaded successfully.
+) else (
+  echo ERROR: EL_APP_SECRET is shorter than 32 characters.
+  pause
+  exit /b 1
 )
 if not exist "data\easylearn.db" (
   set /p "EL_ADMIN_PASSWORD=Create the initial EasyLearn admin password: "
