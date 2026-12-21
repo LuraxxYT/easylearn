@@ -99,8 +99,7 @@ def capacity(c, node):
 def expire_idle_sessions(c):
     # Keep disconnected sessions reserved for ten minutes, then request a node-side shutdown.
     cutoff = ts() - IDLE_SECONDS
-    c.execute("UPDATE sessions SET status='idle' WHERE status='running' AND last_active<?", (cutoff,))
-    c.execute("UPDATE sessions SET status='stopping' WHERE status='idle' AND last_active<?", (cutoff - IDLE_SECONDS,))
+    c.execute("UPDATE sessions SET status='stopping' WHERE status IN ('running','idle') AND last_active<?", (cutoff,))
 
 def schedule_waiting(c):
     expire_idle_sessions(c)
