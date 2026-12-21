@@ -79,20 +79,37 @@ echo Configuring private Tailscale access to the master API...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$r=Get-NetFirewallRule -DisplayName 'EasyLearn Tailscale Master' -ErrorAction SilentlyContinue; if(-not $r){$a='advfirewall firewall add rule name="EasyLearn Tailscale Master" dir=in action=allow protocol=TCP localport=8000 remoteip=100.64.0.0/10'; $p=Start-Process -FilePath netsh.exe -ArgumentList $a -Verb RunAs -Wait -PassThru; if($p.ExitCode -ne 0){Write-Host 'ERROR: Could not create the Tailscale firewall rule.'; exit 1}}; Write-Host 'Tailscale firewall rule is ready.'; $ip=$null; if(Get-Command tailscale -ErrorAction SilentlyContinue){$ip=(& tailscale ip -4 | Select-Object -First 1)}; if(-not $ip){$ip=(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -like '100.*' -and $_.InterfaceAlias -match 'Tailscale'} | Select-Object -First 1 -ExpandProperty IPAddress)}; if($ip){Write-Host ('Private Master URL for worker: http://'+$ip+':8000')}else{Write-Host 'Use this PC Tailscale IPv4 address as the worker Master URL, port 8000.'}"
 if errorlevel 1 (echo Tailscale firewall setup failed. & pause & exit /b 1)
 echo.
-echo Downloading Cloudflare Tunnel for public HTTPS access...
-if not exist "tools" mkdir "tools"
-set "CLOUDFLARED=%INSTALL_DIR%\tools\cloudflared.exe"
-if not exist "%CLOUDFLARED%" (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile '%CLOUDFLARED%'"
-  if errorlevel 1 (echo ERROR: Could not download cloudflared. & pause & exit /b 1)
+echo.
+echo Setting up a permanent public HTTPS address with ngrok...
+where ngrok >nul 2>nul
+if errorlevel 1 (
+  echo Installing ngrok from Microsoft Store...
+  winget install ngrok -s msstore --accept-package-agreements --accept-source-agreements
+  if errorlevel 1 (echo ERROR: ngrok installation failed. & pause & exit /b 1)
+  where ngrok >nul 2>nul
+  if errorlevel 1 (
+    echo ngrok was installed. Close this window and run master.bat again so Windows can refresh PATH.
+    pause
+    exit /b 1
+  )
 )
-"%CLOUDFLARED%" --version
-if errorlevel 1 (echo ERROR: cloudflared could not be started. & pause & exit /b 1)
+if not exist "data" mkdir "data"
+if not exist "data\ngrok_configured.txt" (
+  echo.
+  echo Sign in to your ngrok account and copy your Agent Authtoken from the dashboard.
+  echo The token will be stored in ngrok's local configuration, not in this repository.
+  set /p "EL_NGROK_TOKEN=Paste your ngrok authtoken here: "
+  if not defined EL_NGROK_TOKEN (echo ERROR: ngrok authtoken is required. & pause & exit /b 1)
+  ngrok config add-authtoken "!EL_NGROK_TOKEN!"
+  if errorlevel 1 (echo ERROR: Could not save the ngrok authtoken. & pause & exit /b 1)
+  >"data\ngrok_configured.txt" echo configured
+  set "EL_NGROK_TOKEN="
+)
 echo.
-echo Public access uses a temporary HTTPS tunnel. No router port forwarding is needed.
-echo The worker must keep using the private Tailscale Master URL, not the public URL.
+echo Starting or reusing the account-assigned stable ngrok domain...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $u=$null; try{$t=Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 2; $u=($t.tunnels | Where-Object {$_.proto -eq 'https'} | Select-Object -First 1).public_url}catch{}; if(-not $u){Start-Process -FilePath 'ngrok.exe' -ArgumentList @('http','8000') -WindowStyle Minimized; for($i=0;$i -lt 25 -and -not $u;$i++){Start-Sleep -Seconds 1; try{$t=Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 2; $u=($t.tunnels | Where-Object {$_.proto -eq 'https'} | Select-Object -First 1).public_url}catch{}}}; if($u){[IO.File]::WriteAllText((Join-Path (Get-Location) 'data\public_url.txt'),$u); Write-Host ('PUBLIC EASYLEARN URL: '+$u)}else{Write-Host 'WARNING: ngrok did not report a public HTTPS URL. Check ngrok setup and try again.'; exit 1}"
+if errorlevel 1 echo WARNING: Public tunnel is not confirmed. The local master will still start.
 echo.
-
 if not exist "data" mkdir "data"
 if not exist "data\app_secret.txt" (
   echo Generating a new application secret...
@@ -126,11 +143,11 @@ set "EL_VM_DRIVER=none"
 set "EL_MASTER_URL=http://127.0.0.1:8000"
 
 echo.
-echo Starting EasyLearn master on port 8000...
+echo Starting EasyLearn master at http://127.0.0.1:8000
+echo Public users use the stable HTTPS address saved in data\public_url.txt.
+echo Workers must use the private Tailscale address shown above, not the public URL.
 echo Keep this window open while the master is running.
-echo The public HTTPS tunnel will open in a second window.
 echo Register the master node in the admin panel, then run worker.bat.
 echo.
-start "EasyLearn Public HTTPS Tunnel" cmd /k ""%CLOUDFLARED%" tunnel --url http://127.0.0.1:8000"
 ".venv\Scripts\python.exe" -m uvicorn easylearn.main:app --host 0.0.0.0 --port 8000
 pause
