@@ -6,28 +6,30 @@ function showProgress(percent,stage,detail="Die VM wird auf dem Worker erstellt.
   $("#progress-fill").style.width=value+"%";
   $("#progress-percent").textContent=value+"%";
   $("#progress-stage").textContent=stage||"Android-VM wird vorbereitet …";
+  $("#vm-progress").setAttribute("aria-label","Android-Erstellung: "+value+" Prozent");
   $("#progress-detail").textContent=detail;
 }
 function stopProgressPolling(){if(progressTimer){clearInterval(progressTimer);progressTimer=null}}
 async function pollSession(sessionId,code){
   try{
     const s=await api("/api/session/"+encodeURIComponent(sessionId));
-    showProgress(s.progress,s.stage,s.error||"Die VM wird auf dem Worker erstellt. Bitte diese Seite geöffnet lassen.");
+    showProgress(s.progress,s.stage,s.error||"Status: "+(s.status==="requested"?"Auftrag wartet auf den Worker":s.status==="starting"?"Android wird eingerichtet":s.status==="running"?"Android ist bereit":"VM wird vorbereitet")+". Bitte diese Seite geöffnet lassen.");
     if(s.status==="running"){
       stopProgressPolling();
       startActivity(sessionId);
-      $("#progress-detail").textContent="Android ist bereit. Die Streaming-Oberfläche wird geladen …";
+      $("#progress-detail").textContent="Android ist bereit. Die Streaming-Oberfläche wird direkt hier in EasyLearn geladen …";
       if(s.stream_url){
         const frame=$("#stream-frame");
         const target=s.stream_url.replace(/\/$/,"")+"/";
         if(frame.dataset.src!==target){frame.src=target;frame.dataset.src=target}
         $("#stream-container").hidden=false;
       }else{
-        $("#progress-detail").textContent="Android läuft. Der Streaming-Dienst meldet noch keine Adresse.";
+        $("#progress-detail").textContent="Android läuft. Der Streaming-Dienst meldet noch keine Adresse. Diese Seite bleibt geöffnet.";
       }
     }else if(s.status==="failed"){
       stopProgressPolling();
       showProgress(0,"VM-Erstellung fehlgeschlagen",s.error||"Der Worker konnte Android nicht starten.");
+      say("Die Android-VM konnte nicht erstellt werden.");
     }else if(s.status==="stopping"||s.status==="stopped"){
       stopProgressPolling();
       showProgress(s.progress,s.stage||"Android wurde beendet");
