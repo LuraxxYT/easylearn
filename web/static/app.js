@@ -35,3 +35,5 @@ if(adminPanel){
   });
   observer.observe(adminPanel,{attributes:true,attributeFilter:["hidden"]});
 }
+
+if($("#image-status")) setInterval(()=>{if($("#panel")&&!$("#panel").hidden) refreshAndroidImage()},5000);
