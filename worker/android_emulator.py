@@ -102,13 +102,15 @@ def _apksigner() -> Path:
     raise AndroidEmulatorError("Android SDK Build-Tools fehlen. Starte setup-android-emulator.ps1 erneut.")
 
 
-def _ensure_aurora(serial: str, avd_dir: Path) -> None:
+def _ensure_aurora(serial: str, avd_dir: Path, progress=None) -> None:
+    if progress: progress(82,"Aurora Store wird geprüft")
     try:
         if _adb(serial, "shell", "pm", "path", AURORA_PACKAGE, timeout=20).strip():
             return
     except Exception:
         pass
 
+    if progress: progress(85,"Aurora Store wird heruntergeladen")
     apk = avd_dir / "AuroraStore-latest.apk"
     if not apk.is_file() or apk.stat().st_size < 1_000_000:
         request = urllib.request.Request(AURORA_APK_URL, headers={"User-Agent": "EasyLearn-Android-Worker/1.0"})
@@ -133,6 +135,7 @@ def _ensure_aurora(serial: str, avd_dir: Path) -> None:
             apk.unlink(missing_ok=True)
             raise
 
+    if progress: progress(91,"Aurora Store wird auf Echtheit geprüft")
     signer = _run([str(_apksigner()), "verify", "--print-certs", str(apk)], timeout=90)
     import re
     match = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)", signer)
@@ -142,12 +145,17 @@ def _ensure_aurora(serial: str, avd_dir: Path) -> None:
     if fingerprint != AURORA_SIGNER_SHA256:
         apk.unlink(missing_ok=True)
         raise AndroidEmulatorError("Aurora Store APK signature does not match the official Aurora OSS signing certificate.")
+    if progress: progress(95,"Aurora Store wird installiert")
     _run([str(_tool("adb")), "-s", serial, "install", "-r", str(apk)], timeout=180)
     if AURORA_PACKAGE not in _adb(serial, "shell", "pm", "list", "packages", timeout=30):
         raise AndroidEmulatorError("Aurora Store installation could not be verified.")
     _adb(serial, "shell", "monkey", "-p", AURORA_PACKAGE, "1", timeout=30)
 
-def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
+def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int, progress=None) -> str:
+    def report(value, label):
+        if progress:
+            progress(value, label)
+    report(8,"VM-Konfiguration wird geprüft")
     if os.name != "nt":
         raise AndroidEmulatorError("The Android Emulator adapter is Windows-only.")
     if ram_mb < 2048 or ram_mb > 65536 or disk_gb < 8 or disk_gb > 512:
@@ -162,7 +170,11 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     if not image_dir.is_dir() or not ( _sdk_root() / "emulator" / "emulator.exe").is_file():
         raise AndroidEmulatorError("Android SDK packages missing. Run the EasyLearn Windows Android setup to install emulator, platform-tools and Android 35 Google APIs x86_64 image.")
     if not avd_dir.is_dir():
+        report(18,"Android-Systemimage und AVD werden vorbereitet")
         _run([str(avdmanager), "create", "avd", "--name", name, "--package", SYSTEM_IMAGE, "--device", "pixel_6", "--force"], timeout=300)
+    else:
+        report(24,"Vorhandene Android-VM wird geladen")
+    report(30,"RAM und virtueller Speicher werden eingerichtet")
     config = avd_dir / "config.ini"
     if not config.is_file():
         raise AndroidEmulatorError("AVD config.ini was not created.")
@@ -184,6 +196,7 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     serial = f"emulator-{port}"
     proc = None
     if existing_pid is None:
+        report(42,"Android-Emulator wird gestartet")
         if not _free(port) or not _free(port + 1):
             raise AndroidEmulatorError(f"Android Emulator port conflict for {name} (ports {port}/{port+1}).")
         log = avd_dir / "emulator.log"
@@ -197,14 +210,18 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
         pid_file.write_text(str(proc.pid), encoding="ascii")
 
     try:
+        report(55,"Verbindung zum Android-Emulator wird aufgebaut")
         _run([str(_tool("adb")), "start-server"], timeout=30)
         _run([str(_tool("adb")), "-s", serial, "wait-for-device"], timeout=180)
+        report(65,"Android startet, erster Systemstart kann etwas dauern")
         deadline = time.time() + 300
         while time.time() < deadline:
             try:
                 if _adb(serial, "shell", "getprop", "sys.boot_completed", timeout=10).strip() == "1":
                     _adb(serial, "shell", "settings", "put", "system", "screen_off_timeout", "2147483647")
-                    _ensure_aurora(serial, avd_dir)
+                    report(80,"Android ist gestartet")
+                    _ensure_aurora(serial, avd_dir, progress=progress)
+                    report(99,"Android-VM wird finalisiert")
                     return name
             except AndroidEmulatorError:
                 raise
