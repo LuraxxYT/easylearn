@@ -62,7 +62,9 @@ def init():
           enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, vm_id TEXT);
         CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
           node_id TEXT REFERENCES nodes(id), status TEXT NOT NULL, created_at INTEGER NOT NULL,
-          last_active INTEGER NOT NULL, ram_mb INTEGER NOT NULL, disk_gb INTEGER NOT NULL);
+          last_active INTEGER NOT NULL, ram_mb INTEGER NOT NULL, disk_gb INTEGER NOT NULL,
+          progress INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT 'In Warteschlange',
+          error TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL REFERENCES users(id),
           created_at INTEGER NOT NULL);
         """)
@@ -70,6 +72,10 @@ def init():
         if "storage_path" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''")
         if "role" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
         if "stream_url" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN stream_url TEXT NOT NULL DEFAULT ''")
+        session_columns = {r["name"] for r in c.execute("PRAGMA table_info(sessions)")}
+        if "progress" not in session_columns: c.execute("ALTER TABLE sessions ADD COLUMN progress INTEGER NOT NULL DEFAULT 0")
+        if "stage" not in session_columns: c.execute("ALTER TABLE sessions ADD COLUMN stage TEXT NOT NULL DEFAULT 'In Warteschlange'")
+        if "error" not in session_columns: c.execute("ALTER TABLE sessions ADD COLUMN error TEXT NOT NULL DEFAULT ''")
         user_columns = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
         if "vm_ram_mb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_ram_mb INTEGER")
         if "vm_disk_gb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_disk_gb INTEGER")
@@ -129,7 +135,9 @@ def schedule_waiting(c):
         chosen = next((n for n in nodes if capacity(c,n,ram)>0), None)
         if not chosen: break
         sid = secrets.token_hex(16)
-        c.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?)",(sid,q["user_id"],chosen["id"],"requested",ts(),ts(),ram,disk))
+        c.execute("""INSERT INTO sessions(id,user_id,node_id,status,created_at,last_active,ram_mb,disk_gb,progress,stage,error)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                  (sid,q["user_id"],chosen["id"],"requested",ts(),ts(),ram,disk,2,"Worker-Auftrag wird vorbereitet",""))
         c.execute("DELETE FROM queue WHERE id=?", (q["queue_id"],))
 
 class LoginIn(BaseModel): password: str
@@ -162,6 +170,11 @@ class SettingsIn(BaseModel):
     vm_ram_mb: int = Field(ge=2048,le=65536)
     reserve_mb: int = Field(ge=512,le=262144)
     disk_gb: int = Field(default=32,ge=8,le=512)
+
+class SessionProgress(BaseModel):
+    progress: int = Field(ge=0,le=100)
+    stage: str = Field(min_length=1,max_length=160)
+    error: str = Field(default="",max_length=1000)
 
 @app.get("/", response_class=HTMLResponse)
 def home():
@@ -300,7 +313,8 @@ def node_work(node_id: str, x_node_token: str=Header(default="")):
             user=c.execute("SELECT vm_id FROM users WHERE id=?", (item["user_id"],)).fetchone()
             item.update({"vm_id":user["vm_id"],"storage_path":node["storage_path"]})
             jobs.append(item)
-        for r in rows: c.execute("UPDATE sessions SET status='starting' WHERE id=?",(r["id"],))
+        for r in rows:
+            c.execute("UPDATE sessions SET status='starting',progress=4,stage='Worker hat den Auftrag erhalten' WHERE id=?",(r["id"],))
     return {"jobs":jobs,"stop_jobs":[{"session_id":x["id"],"vm_id":x["vm_id"]} for x in stopping]}
 
 @app.post("/api/node/{node_id}/session/{session_id}/status")
@@ -308,7 +322,10 @@ def node_session_status(node_id: str, session_id: str, status: str, x_node_token
     node_auth(node_id,x_node_token)
     if status not in {"running","failed","stopped"}: raise HTTPException(400,"Unsupported status")
     with db() as c:
-        cur=c.execute("UPDATE sessions SET status=?,last_active=? WHERE id=? AND node_id=?",(status,ts(),session_id,node_id))
+        final_progress = 100 if status == "running" else 0
+        final_stage = "Android ist bereit" if status == "running" else ("VM-Erstellung fehlgeschlagen" if status == "failed" else "Android wurde beendet")
+        cur=c.execute("UPDATE sessions SET status=?,last_active=?,progress=?,stage=? WHERE id=? AND node_id=?",
+                      (status,ts(),final_progress,final_stage,session_id,node_id))
         if not cur.rowcount: raise HTTPException(404,"Session not found")
         schedule_waiting(c)
     return {"ok":True}
@@ -323,16 +340,36 @@ def connect_user(data: ConnectIn):
         if active:
             c.execute("UPDATE sessions SET last_active=?,status=CASE WHEN status='idle' THEN 'running' ELSE status END WHERE id=?",(ts(),active["id"]))
             node=c.execute("SELECT stream_url FROM nodes WHERE id=?",(active["node_id"],)).fetchone()
-            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"],"stream_url":node["stream_url"] if node else ""}
+            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"],"stream_url":node["stream_url"] if node else "",
+                    "progress":active["progress"],"stage":active["stage"],"error":active["error"]}
         qid=secrets.token_hex(12)
         c.execute("INSERT OR IGNORE INTO queue VALUES(?,?,?)",(qid,user["id"],ts()))
         schedule_waiting(c)
         active=c.execute("SELECT * FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user["id"],)).fetchone()
         if active:
             node=c.execute("SELECT stream_url FROM nodes WHERE id=?",(active["node_id"],)).fetchone()
-            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"],"stream_url":node["stream_url"] if node else ""}
+            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"],"stream_url":node["stream_url"] if node else "",
+                    "progress":active["progress"],"stage":active["stage"],"error":active["error"]}
         pos=c.execute("SELECT COUNT(*) n FROM queue WHERE created_at <= (SELECT created_at FROM queue WHERE user_id=?)",(user["id"],)).fetchone()["n"]
         return {"status":"queued","position":pos}
+
+@app.post("/api/node/{node_id}/session/{session_id}/progress")
+def node_session_progress(node_id: str, session_id: str, data: SessionProgress, x_node_token: str=Header(default="")):
+    node_auth(node_id,x_node_token)
+    with db() as c:
+        cur=c.execute("""UPDATE sessions SET progress=?,stage=?,error=?,last_active=?
+                         WHERE id=? AND node_id=? AND status IN ('starting','running')""",
+                      (data.progress,data.stage,data.error,ts(),session_id,node_id))
+        if not cur.rowcount: raise HTTPException(404,"Session not found or no longer starting")
+    return {"ok":True}
+
+@app.get("/api/session/{session_id}")
+def session_status(session_id: str):
+    with db() as c:
+        row=c.execute("""SELECT s.id,s.status,s.progress,s.stage,s.error,n.stream_url
+                         FROM sessions s LEFT JOIN nodes n ON n.id=s.node_id WHERE s.id=?""",(session_id,)).fetchone()
+        if not row: raise HTTPException(404,"Session not found")
+        return dict(row)
 
 @app.post("/api/session/{session_id}/activity")
 def activity(session_id: str):
