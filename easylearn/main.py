@@ -312,12 +312,15 @@ def connect_user(data: ConnectIn):
         active=c.execute("SELECT * FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user["id"],)).fetchone()
         if active:
             c.execute("UPDATE sessions SET last_active=?,status=CASE WHEN status='idle' THEN 'running' ELSE status END WHERE id=?",(ts(),active["id"]))
-            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"]}
+            node=c.execute("SELECT stream_url FROM nodes WHERE id=?",(active["node_id"],)).fetchone()
+            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"],"stream_url":node["stream_url"] if node else ""}
         qid=secrets.token_hex(12)
         c.execute("INSERT OR IGNORE INTO queue VALUES(?,?,?)",(qid,user["id"],ts()))
         schedule_waiting(c)
         active=c.execute("SELECT * FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user["id"],)).fetchone()
-        if active: return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"]}
+        if active:
+            node=c.execute("SELECT stream_url FROM nodes WHERE id=?",(active["node_id"],)).fetchone()
+            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"],"stream_url":node["stream_url"] if node else ""}
         pos=c.execute("SELECT COUNT(*) n FROM queue WHERE created_at <= (SELECT created_at FROM queue WHERE user_id=?)",(user["id"],)).fetchone()["n"]
         return {"status":"queued","position":pos}
 
