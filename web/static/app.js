@@ -7,3 +7,31 @@ $("#newnode").onsubmit=async e=>{e.preventDefault();try{const d=await api("/api/
 $("#settings").onsubmit=async e=>{e.preventDefault();try{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({vm_ram_mb:+$("#vmram").value,reserve_mb:+$("#reserve").value,disk_gb:+$("#disk").value})});alert("Einstellungen gespeichert.");refresh()}catch(x){alert(x.message)}};
 
 $("#addmaster").onclick=async()=>{try{const d=await api("/api/admin/master",{method:"POST"});$("#mastertoken").textContent="Master-ID: "+d.id+" · Token (jetzt sichern): "+d.token+" · Speicherort: "+d.storage_path;refresh()}catch(e){alert(e.message)}};
+
+async function refreshAndroidImage(){
+  const target=$("#image-status");
+  if(!target) return;
+  try{
+    const d=await api("/api/admin/android-image");
+    target.textContent=(d.state||"unknown")+": "+(d.message||"");
+  }catch(e){target.textContent="Status nicht verfügbar: "+e.message}
+}
+const imageButton=$("#download-image");
+if(imageButton){
+  imageButton.onclick=async()=>{
+    imageButton.disabled=true;
+    try{
+      const d=await api("/api/admin/android-image",{method:"POST"});
+      $("#image-status").textContent=(d.state||"started")+": "+(d.message||"Download gestartet.");
+      await refreshAndroidImage();
+    }catch(e){$("#image-status").textContent="Fehler: "+e.message}
+    finally{imageButton.disabled=false}
+  };
+}
+const adminPanel=$("#panel");
+if(adminPanel){
+  const observer=new MutationObserver(()=>{
+    if(!adminPanel.hidden) refreshAndroidImage();
+  });
+  observer.observe(adminPanel,{attributes:true,attributeFilter:["hidden"]});
+}
