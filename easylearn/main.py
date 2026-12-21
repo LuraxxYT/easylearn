@@ -57,7 +57,7 @@ def init():
           cpu REAL NOT NULL DEFAULT 0, gpu_name TEXT NOT NULL DEFAULT '', storage_path TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'worker', online INTEGER NOT NULL DEFAULT 0,
           last_seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE NOT NULL,
-          enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+          enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, vm_id TEXT);
         CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
           node_id TEXT REFERENCES nodes(id), status TEXT NOT NULL, created_at INTEGER NOT NULL,
           last_active INTEGER NOT NULL, ram_mb INTEGER NOT NULL, disk_gb INTEGER NOT NULL);
@@ -70,6 +70,9 @@ def init():
         user_columns = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
         if "vm_ram_mb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_ram_mb INTEGER")
         if "vm_disk_gb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_disk_gb INTEGER")
+        if "vm_id" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_id TEXT")
+        for row in c.execute("SELECT id FROM users WHERE vm_id IS NULL").fetchall():
+            c.execute("UPDATE users SET vm_id=? WHERE id=?", (secrets.token_hex(16), row["id"]))
         if not c.execute("SELECT id FROM admins WHERE id=1").fetchone():
             if not ADMIN_PASSWORD: raise RuntimeError("Set EL_ADMIN_PASSWORD for the first startup.")
             c.execute("INSERT INTO admins(id,password_hash) VALUES(1,?)", (pw_hash(ADMIN_PASSWORD),))
@@ -218,8 +221,9 @@ def create_user(data: UserCreate, request: Request):
     code="".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
     uid=secrets.token_hex(12)
     with db() as c:
-        c.execute("INSERT INTO users(id,label,code_hash,enabled,created_at,vm_ram_mb,vm_disk_gb) VALUES(?,?,?,?,?,?,?)",
-                  (uid,data.label,digest(code),1,ts(),data.vm_ram_mb,data.vm_disk_gb))
+        vm_id=secrets.token_hex(16)
+        c.execute("INSERT INTO users(id,label,code_hash,enabled,created_at,vm_ram_mb,vm_disk_gb,vm_id) VALUES(?,?,?,?,?,?,?,?)",
+                  (uid,data.label,digest(code),1,ts(),data.vm_ram_mb,data.vm_disk_gb,vm_id))
     return {"id":uid,"label":data.label,"code":code,"vm_ram_mb":data.vm_ram_mb,"vm_disk_gb":data.vm_disk_gb}
 
 @app.post("/api/admin/users/{user_id}/resources")
@@ -274,11 +278,16 @@ def node_work(node_id: str, x_node_token: str=Header(default="")):
     node_auth(node_id,x_node_token)
     with db() as c:
         rows=c.execute("SELECT * FROM sessions WHERE node_id=? AND status='requested'",(node_id,)).fetchall()
-        stopping=c.execute("SELECT id FROM sessions WHERE node_id=? AND status='stopping'",(node_id,)).fetchall()
+        stopping=c.execute("SELECT s.id,u.vm_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.node_id=? AND s.status='stopping'",(node_id,)).fetchall()
         node=c.execute("SELECT storage_path FROM nodes WHERE id=?",(node_id,)).fetchone()
         for r in rows: c.execute("UPDATE sessions SET status='starting' WHERE id=?",(r["id"],))
-    jobs=[{**dict(x),"storage_path":node["storage_path"]} for x in rows]
-    return {"jobs":jobs,"stop_jobs":[x["id"] for x in stopping]}
+    jobs=[]
+    for x in rows:
+        item=dict(x)
+        user=c.execute("SELECT vm_id FROM users WHERE id=?", (item["user_id"],)).fetchone()
+        item.update({"vm_id":user["vm_id"],"storage_path":node["storage_path"]})
+        jobs.append(item)
+    return {"jobs":jobs,"stop_jobs":[{"session_id":x["id"],"vm_id":x["vm_id"]} for x in stopping]}
 
 @app.post("/api/node/{node_id}/session/{session_id}/status")
 def node_session_status(node_id: str, session_id: str, status: str, x_node_token: str=Header(default="")):
