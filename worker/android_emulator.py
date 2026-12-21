@@ -54,7 +54,7 @@ def _tool(name: str) -> Path:
 def _run(args: list[str], timeout: int = 900) -> str:
     if os.name == "nt" and str(args[0]).lower().endswith((".bat", ".cmd")):
         args = ["cmd.exe", "/d", "/c", *args]
-    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout)
+    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if p.returncode:
         raise AndroidEmulatorError((p.stderr or p.stdout or "Android SDK command failed").strip()[-4000:])
     return p.stdout.strip()
@@ -186,7 +186,7 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int, progress=Non
     if pid_file.exists():
         try:
             pid = int(pid_file.read_text().strip())
-            tasklist = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+            tasklist = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
             if f'"{pid}"' in tasklist:
                 existing_pid = pid
         except Exception:
@@ -251,7 +251,7 @@ def stop(vm_id: str) -> None:
         out = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
              f"$p=Get-CimInstance Win32_Process | Where-Object {{$_.Name -eq 'emulator.exe' -and $_.CommandLine -like '*-avd {name}*'}}; $p | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         if out.returncode:
             raise AndroidEmulatorError(out.stderr.strip() or "Could not stop Android Emulator.")
