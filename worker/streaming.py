@@ -80,6 +80,10 @@ def _write_config(data_dir: Path, domain: str) -> None:
             text = re.sub(r"(?m)^domain\s*:.*$", f'domain: "{domain}"', text)
         else:
             text += f'\ndomain: "{domain}"\n'
+        for key in ("jwt_secret", "mcp_secret"):
+            match = re.search(rf"(?m)^{key}\s*:\s*['\"]?([^'\"]+)['\"]?\s*$", text)
+            if not match or match.group(1).strip() in {"", "change_before_use"}:
+                text = re.sub(rf"(?m)^{key}\s*:.*$", f'{key}: "{secrets.token_urlsafe(48)}"', text) if match else text + f'\n{key}: "{secrets.token_urlsafe(48)}"\n'
         if re.search(r"(?m)^disable_mcp\s*:", text):
             text = re.sub(r"(?m)^disable_mcp\s*:.*$", "disable_mcp: true", text)
         else:
