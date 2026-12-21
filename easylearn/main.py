@@ -83,6 +83,7 @@ def init():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",(k,v))
 
 ADMIN_SESSIONS: dict[str,int] = {}
+LOGIN_FAILURES: dict[str,list[int]] = {}
 @app.on_event("startup")
 def startup(): init()
 
@@ -168,8 +169,17 @@ def home():
 
 @app.post("/api/admin/login")
 def admin_login(data: LoginIn, request: Request, response: Response):
+    client_ip = request.headers.get("CF-Connecting-IP") or (request.client.host if request.client else "unknown")
+    now = ts()
+    recent = [t for t in LOGIN_FAILURES.get(client_ip, []) if now - t < 900]
+    if len(recent) >= 5:
+        raise HTTPException(429, "Too many login attempts. Try again in 15 minutes.")
     with db() as c: saved=c.execute("SELECT password_hash FROM admins WHERE id=1").fetchone()[0]
-    if not pw_check(data.password,saved): raise HTTPException(401,"Invalid password")
+    if not pw_check(data.password,saved):
+        recent.append(now)
+        LOGIN_FAILURES[client_ip] = recent
+        raise HTTPException(401,"Invalid password")
+    LOGIN_FAILURES.pop(client_ip, None)
     token=secrets.token_urlsafe(32)
     with db() as c: c.execute("INSERT INTO admin_sessions(token_hash,expires_at) VALUES(?,?)",(digest(token),ts()+8*3600))
     response.set_cookie("el_admin",token,httponly=True,samesite="strict",secure=(request.url.scheme == "https"),max_age=8*3600)
