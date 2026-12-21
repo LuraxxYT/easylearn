@@ -15,15 +15,28 @@ def test_capacity_uses_host_reserve_and_vm_ram():
         ("reserve_mb", "4096"),
         ("vm_ram_mb", "4096"),
     ])
-    con.execute("CREATE TABLE sessions(id TEXT, node_id TEXT, status TEXT)")
+    con.execute("CREATE TABLE sessions(id TEXT, node_id TEXT, status TEXT, ram_mb INTEGER)")
     node = {"id": "node-a", "total_mb": 16 * 1024}
     assert capacity(con, node) == 3
-    con.execute("INSERT INTO sessions VALUES('s1','node-a','running')")
+    con.execute("INSERT INTO sessions VALUES('s1','node-a','running',4096)")
     assert capacity(con, node) == 2
-    con.execute("INSERT INTO sessions VALUES('s2','node-a','requested')")
+    con.execute("INSERT INTO sessions VALUES('s2','node-a','requested',4096)")
     assert capacity(con, node) == 1
-    con.execute("INSERT INTO sessions VALUES('s3','node-a','stopping')")
+    con.execute("INSERT INTO sessions VALUES('s3','node-a','stopping',4096)")
     assert capacity(con, node) == 0
+
+
+def test_capacity_respects_custom_ram_per_session():
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)")
+    con.executemany("INSERT INTO settings VALUES(?,?)", [("reserve_mb", "4096"), ("vm_ram_mb", "4096")])
+    con.execute("CREATE TABLE sessions(id TEXT, node_id TEXT, status TEXT, ram_mb INTEGER)")
+    node = {"id": "node-a", "total_mb": 16 * 1024}
+    assert capacity(con, node, 8192) == 1
+    con.execute("INSERT INTO sessions VALUES('large','node-a','running',8192)")
+    assert capacity(con, node, 4096) == 1
+    assert capacity(con, node, 8192) == 0
 
 
 def test_idle_session_is_marked_for_stop_after_ten_minutes(monkeypatch):
