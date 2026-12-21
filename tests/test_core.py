@@ -20,6 +20,10 @@ def test_capacity_uses_host_reserve_and_vm_ram():
     assert capacity(con, node) == 3
     con.execute("INSERT INTO sessions VALUES('s1','node-a','running')")
     assert capacity(con, node) == 2
+    con.execute("INSERT INTO sessions VALUES('s2','node-a','requested')")
+    assert capacity(con, node) == 1
+    con.execute("INSERT INTO sessions VALUES('s3','node-a','stopping')")
+    assert capacity(con, node) == 0
 
 
 def test_idle_session_is_marked_for_stop_after_ten_minutes(monkeypatch):
