@@ -20,6 +20,6 @@ Write-Host "Akzeptiere Android SDK-Lizenzen..."
 1..80 | ForEach-Object { "y" } | & $sdkmanager "--sdk_root=$SdkRoot" --licenses
 if ($LASTEXITCODE -ne 0) { throw "Android SDK-Lizenzen konnten nicht bestätigt werden." }
 Write-Host "Installiere Emulator, ADB und Android 35 Play Store System-Image..."
-& $sdkmanager "--sdk_root=$SdkRoot" "platform-tools" "emulator" "system-images;android-35;google_apis_playstore;x86_64"
+& $sdkmanager "--sdk_root=$SdkRoot" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
 if ($LASTEXITCODE -ne 0) { throw "Android SDK-Pakete konnten nicht installiert werden." }
 Write-Host "Android SDK ist bereit: $SdkRoot" -ForegroundColor Green
