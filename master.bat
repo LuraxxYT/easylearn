@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title EasyLearn Master Installer
 cd /d "%~dp0"
 
@@ -83,7 +83,7 @@ if exist "data\app_secret.txt" (
   set /p "EL_APP_SECRET="<"data\app_secret.txt"
 ) else (
   for /f %%S in ('powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))"') do set "EL_APP_SECRET=%%S"
-  >"data\app_secret.txt" echo %EL_APP_SECRET%
+  >"data\app_secret.txt" echo !EL_APP_SECRET!
 )
 if not exist "data\easylearn.db" (
   set /p "EL_ADMIN_PASSWORD=Create the initial EasyLearn admin password: "
