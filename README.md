@@ -11,18 +11,20 @@ Initial control-plane implementation for a mixed Windows/Linux Android-cloud clu
 - Admin login with database-backed expiring sessions, user creation and disable/enable, master/worker registration, per-node VM storage settings, telemetry and queue.
 - The master appears in the same node table and uses the fixed Windows directory `E:\\EasyLearn\\VMs`. Worker storage directories can be configured individually in the admin panel and are passed to the worker before a VM job is handled.
 - No Google login is used. Users connect with their EasyLearn access code.
-- Ten-minute idle deadline: sessions without activity are marked `stopping`; compatible workers receive a stop request. Linux `libvirt` and Windows `hyperv` stop hooks are included.
+- Ten-minute idle deadline: sessions without activity are marked `stopping`; Windows Hyper-V workers receive a stop request and preserve the guest disk.
+- Windows worker agent can create and boot Hyper-V Generation-1 VMs from a locally supplied ISO, using the configured per-VM RAM, disk size and node storage path.
 - Windows/Linux worker telemetry agent reports RAM, CPU and detected display adapter.
 - Optional Git updater script for both master and workers. It fast-forwards from the configured GitHub branch and installs Python requirements.
 
 ## Current limitations (important)
-This is a **control-plane MVP**, not a complete Android cloud gaming platform. The repository does not yet boot Android guests or stream their screens. A real deployment still needs:
-1. a tested VM driver for Linux KVM/QEMU and a separate Windows Hyper-V/WHPX driver;
-2. a selected Android guest image, verified SHA-256 checksum, and automated 32-GiB disk provisioning;
-3. a WebRTC media gateway and Android input bridge supporting multi-touch;
-4. full VM lifecycle integration. The current worker includes stop hooks only; it does not yet provision or boot Android guests.
+This is still an **early functional prototype**, not a complete Android cloud gaming platform:
+1. The Windows Hyper-V adapter creates and boots a Generation-1 VM from a local ISO and creates a 32-GiB dynamic VHDX (or the configured disk size). The Android installer must be completed manually inside the VM on first boot.
+2. There is no verified automatic Android ISO downloader yet. Set `EL_ANDROID_ISO` to an ISO you have already obtained and verified.
+3. There is no browser video stream, WebRTC media gateway, Android input bridge, or ten-finger touch support yet. The current browser only submits the access code and reports queue/session status.
+4. Linux KVM/libvirt provisioning is not implemented. Linux workers must not be configured as VM-capable yet.
+5. The Hyper-V adapter has not been validated on every Windows/ISO combination. Test with one disposable VM before exposing the service to other users.
 
-The worker agent deliberately does not pretend a VM is running if no real driver is configured. The ten-minute idle scheduler is implemented, but actual guest shutdown requires an already provisioned VM with the matching `easylearn-<session-id>` name and a correctly configured worker driver. No ISO is silently installed from an unverified moving URL. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. 
+The Hyper-V worker preserves the guest VHDX when it powers a VM off after the idle timeout. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. Do not expose the current HTTP master API directly to the public internet; use a properly configured HTTPS reverse proxy and authentication boundary first. 
 
 ## Master setup (Windows PowerShell)
 Clone this repository to `C:\EasyLearn`, then:
@@ -74,7 +76,7 @@ The master is not special: it contributes capacity only after its local worker a
 
 - Run `master.bat` on the Windows master. It installs Git and Python 3.11 through winget if needed, clones/updates this repository, creates a virtual environment, installs Python requirements, checks the E: drive and Windows virtualization support, then starts the FastAPI master.
 - In the admin panel, register the master node. Then run `worker.bat` on the master itself and enter the master URL, node ID and one-time node token. This starts its local telemetry agent.
-- Run `worker.bat` on each Windows worker and enter that worker's credentials from the admin panel.
+- Run `worker.bat` on each Windows worker and enter that worker's credentials from the admin panel. The script asks for a local Android-compatible ISO path and an optional Hyper-V virtual switch name.
 - Linux workers can run `bash worker-linux.sh` after installing Git, Python 3.11+, and the distribution's KVM/libvirt packages.
 
-The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Hyper-V or install third-party kernel drivers. Hyper-V/KVM checks are diagnostic only. The VM provisioning adapter is not yet implemented, so the launchers deliberately keep `EL_VM_DRIVER=none`; they do not claim that Android guests can boot. Do not change that setting to `hyperv` or `libvirt` until a matching tested provisioning adapter exists.
+The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Hyper-V or install third-party kernel drivers. The master launcher stores its app secret in the ignored `data/app_secret.txt` file so user-code hashes remain valid after restarts. The Windows worker launcher selects the Hyper-V adapter and requires a local ISO path. Do not change that setting to `hyperv` or `libvirt` until a matching tested provisioning adapter exists.
