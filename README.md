@@ -8,7 +8,8 @@ Initial control-plane implementation for a mixed Windows/Linux Android-cloud clu
 - Per-node VM capacity: floor((physical RAM - reserved RAM) / RAM per VM).
 - Defaults: 4 GiB host reserve, 4 GiB RAM per VM, 32 GiB virtual disk per VM.
 - Random 16-character uppercase alphanumeric access codes stored as keyed hashes.
-- Admin login, user creation and disable/enable, node registration, resource settings, telemetry and queue.
+- Admin login with database-backed expiring sessions, user creation and disable/enable, node registration, resource settings, telemetry and queue.
+- Ten-minute idle deadline: sessions without activity are marked `stopping`; compatible workers receive a stop request. Linux `libvirt` and Windows `hyperv` stop hooks are included.
 - Windows/Linux worker telemetry agent reports RAM, CPU and detected display adapter.
 - Optional Git updater script for both master and workers. It fast-forwards from the configured GitHub branch and installs Python requirements.
 
@@ -17,9 +18,9 @@ This is a **control-plane MVP**, not a complete Android cloud gaming platform. T
 1. a tested VM driver for Linux KVM/QEMU and a separate Windows Hyper-V/WHPX driver;
 2. a selected Android guest image, verified SHA-256 checksum, and automated 32-GiB disk provisioning;
 3. a WebRTC media gateway and Android input bridge supporting multi-touch;
-4. lifecycle/idle-stop integration with the hypervisor driver.
+4. full VM lifecycle integration. The current worker includes stop hooks only; it does not yet provision or boot Android guests.
 
-The worker agent deliberately does not pretend a VM is running if no real driver is configured. No ISO is silently installed from an unverified moving URL. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. The Google button is visibly present but disabled until OAuth client credentials and callback URLs are configured.
+The worker agent deliberately does not pretend a VM is running if no real driver is configured. The ten-minute idle scheduler is implemented, but actual guest shutdown requires an already provisioned VM with the matching `easylearn-<session-id>` name and a correctly configured worker driver. No ISO is silently installed from an unverified moving URL. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. The Google button is visibly present but disabled until OAuth client credentials and callback URLs are configured.
 
 ## Master setup (Windows PowerShell)
 Clone this repository to `C:\EasyLearn`, then:
@@ -47,8 +48,16 @@ py worker/agent.py
 ```
 Linux workers use the same environment variables and command. Set the node's OS correctly when creating it in the admin panel.
 
+## Configuration template
+
+See `.env.example` for the supported environment variables. Copy values into the process/service environment and replace every example secret. Do not commit real passwords, node tokens, OAuth credentials, or app secrets.
+
 ## Automatic updates
 Run `python scripts/updater.py` as a separate background service on **both** master and every worker. It checks GitHub every 300 seconds by default, fast-forwards the local checkout from `origin/main`, installs requirements, and optionally restarts the OS service named by `EL_SERVICE_NAME`. Set `EL_UPDATE_BRANCH` and `EL_UPDATE_INTERVAL` if needed. Do not run the updater as Administrator/root unless the service installation requires it; protect the repository directory from untrusted write access.
+
+## Automated checks
+
+GitHub Actions runs Python compilation and the core capacity/idle-lifecycle tests on pushes and pull requests.
 
 ## Capacity examples
 With 4 GiB reserve and 4 GiB per VM:
