@@ -41,7 +41,7 @@ The per-user Android data directory is stored below the node's configured VM sto
 
 - The Windows Android Emulator is not BlueStacks. GPU performance, Google APIs compatibility, ARM-only games, anti-cheat, DRM and individual game compatibility are not guaranteed.
 - The configured AVD data-partition size is applied in the AVD configuration; strict host-side disk quota enforcement has not been independently validated.
-- One active Android Emulator is scheduled per Windows worker. Multiple simultaneous Android instances require multiple Windows workers.
+- Multiple Android Emulators can run on one Windows worker. Scrmux shows the active devices; select the matching emulator in its device list. All devices on that worker are visible to the same private Scrmux account.
 - The Scrmux login is separate from EasyLearn authentication. Anyone with access to that Scrmux account can see devices attached to that worker. Keep it private and do not expose the worker's streaming service to an untrusted network.
 - The Scrmux TLS certificate may require an initial browser trust/confirmation step. For Internet access, use a properly configured trusted HTTPS domain and TURN service.
 - Linux Redroid remains a separate optional runtime. Docker enforces RAM, but its configured disk size is currently an allocation target, not a hard filesystem quota.
