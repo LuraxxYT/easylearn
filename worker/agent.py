@@ -25,7 +25,10 @@ def _status(client, session_id, value):
     r.raise_for_status()
 
 def stop_guest(session_id):
-    if DRIVER == "hyperv" and platform.system() == "Windows":
+    if DRIVER == "redroid" and platform.system() == "Linux":
+        from redroid import stop
+        stop(session_id)
+    elif DRIVER == "hyperv" and platform.system() == "Windows":
         from hyperv import stop
         stop(session_id)
     elif DRIVER == "libvirt" and platform.system() == "Linux":
@@ -46,6 +49,9 @@ def start_guest(job):
     if not target.is_absolute():
         raise RuntimeError("VM storage path must be absolute: "+storage)
     target.mkdir(parents=True,exist_ok=True)
+    if DRIVER == "redroid" and platform.system() == "Linux":
+        from redroid import start
+        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
     if DRIVER == "hyperv" and platform.system() == "Windows":
         from hyperv import create_and_start
         return create_and_start(session_id,storage,int(job["ram_mb"]),int(job["disk_gb"]))
