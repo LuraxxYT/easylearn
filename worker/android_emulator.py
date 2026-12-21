@@ -11,10 +11,15 @@ import shutil
 import socket
 import subprocess
 import time
+import urllib.request
+import urllib.parse
 from pathlib import Path
 
 VM_RE = __import__("re").compile(r"^[0-9a-f]{32}$")
 SYSTEM_IMAGE = "system-images;android-35;google_apis;x86_64"
+AURORA_APK_URL = "https://auroraoss.com/downloads/AuroraStore/Latest/latest.apk"
+AURORA_PACKAGE = "com.aurora.store"
+AURORA_SIGNER_SHA256 = "4c626157ad02bda3401a7263555f68a79663fc3e13a4d4369a12570941aa280f"
 
 
 class AndroidEmulatorError(RuntimeError):
@@ -87,6 +92,59 @@ def _adb(serial: str, *args: str, timeout: int = 60) -> str:
     return _run([str(_tool("adb")), "-s", serial, *args], timeout=timeout)
 
 
+
+def _apksigner() -> Path:
+    root = _sdk_root() / "build-tools"
+    pattern = "*/apksigner.bat" if os.name == "nt" else "*/apksigner"
+    candidates = sorted(root.glob(pattern), reverse=True) if root.is_dir() else []
+    if candidates:
+        return candidates[0]
+    raise AndroidEmulatorError("Android SDK Build-Tools fehlen. Starte setup-android-emulator.ps1 erneut.")
+
+
+def _ensure_aurora(serial: str, avd_dir: Path) -> None:
+    try:
+        if _adb(serial, "shell", "pm", "path", AURORA_PACKAGE, timeout=20).strip():
+            return
+    except Exception:
+        pass
+
+    apk = avd_dir / "AuroraStore-latest.apk"
+    if not apk.is_file() or apk.stat().st_size < 1_000_000:
+        request = urllib.request.Request(AURORA_APK_URL, headers={"User-Agent": "EasyLearn-Android-Worker/1.0"})
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response:
+                final = urllib.parse.urlparse(response.geturl())
+                if final.scheme != "https" or final.hostname not in {"auroraoss.com", "www.auroraoss.com", "gitlab.com"}:
+                    raise AndroidEmulatorError("Aurora Store download redirected to an untrusted host.")
+                total = 0
+                with apk.open("wb") as output:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > 100 * 1024 * 1024:
+                            raise AndroidEmulatorError("Aurora Store APK exceeds the 100 MiB safety limit.")
+                        output.write(chunk)
+                if total < 1_000_000:
+                    raise AndroidEmulatorError("Aurora Store download is unexpectedly small.")
+        except Exception:
+            apk.unlink(missing_ok=True)
+            raise
+
+    signer = _run([str(_apksigner()), "verify", "--print-certs", str(apk)], timeout=90)
+    import re
+    match = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)", signer)
+    if not match:
+        raise AndroidEmulatorError("Could not read the Aurora Store APK signing certificate.")
+    fingerprint = match.group(1).replace(":", "").lower()
+    if fingerprint != AURORA_SIGNER_SHA256:
+        raise AndroidEmulatorError("Aurora Store APK signature does not match the official Aurora OSS signing certificate.")
+    _run([str(_tool("adb")), "-s", serial, "install", "-r", str(apk)], timeout=180)
+    if AURORA_PACKAGE not in _adb(serial, "shell", "pm", "list", "packages", timeout=30):
+        raise AndroidEmulatorError("Aurora Store installation could not be verified.")
+
 def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     if os.name != "nt":
         raise AndroidEmulatorError("The Android Emulator adapter is Windows-only.")
@@ -100,7 +158,7 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     # Fail with a useful message rather than silently downloading packages on every boot.
     image_dir = _sdk_root() / "system-images" / "android-35" / "google_apis" / "x86_64"
     if not image_dir.is_dir() or not ( _sdk_root() / "emulator" / "emulator.exe").is_file():
-        raise AndroidEmulatorError("Android SDK packages missing. Run the EasyLearn Windows Android setup to install emulator, platform-tools and Android 35 Play Store x86_64 image.")
+        raise AndroidEmulatorError("Android SDK packages missing. Run the EasyLearn Windows Android setup to install emulator, platform-tools and Android 35 Google APIs x86_64 image.")
     if not avd_dir.is_dir():
         _run([str(avdmanager), "create", "avd", "--name", name, "--package", SYSTEM_IMAGE, "--device", "pixel_6", "--force"], timeout=300)
     config = avd_dir / "config.ini"
