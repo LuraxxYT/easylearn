@@ -55,7 +55,7 @@ def init():
           gpu TEXT NOT NULL DEFAULT 'unknown', driver TEXT NOT NULL DEFAULT 'none',
           token_hash TEXT NOT NULL, total_mb INTEGER NOT NULL DEFAULT 0, available_mb INTEGER NOT NULL DEFAULT 0,
           cpu REAL NOT NULL DEFAULT 0, gpu_name TEXT NOT NULL DEFAULT '', storage_path TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'worker', online INTEGER NOT NULL DEFAULT 0,
-          last_seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '');
+          last_seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '', stream_url TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE NOT NULL,
           enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, vm_id TEXT);
         CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
@@ -67,6 +67,7 @@ def init():
         node_columns = {r["name"] for r in c.execute("PRAGMA table_info(nodes)")}
         if "storage_path" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''")
         if "role" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
+        if "stream_url" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN stream_url TEXT NOT NULL DEFAULT ''")
         user_columns = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
         if "vm_ram_mb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_ram_mb INTEGER")
         if "vm_disk_gb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_disk_gb INTEGER")
@@ -102,6 +103,8 @@ def capacity(c, node, requested_ram_mb=None):
     reserve = int(c.execute("SELECT value FROM settings WHERE key='reserve_mb'").fetchone()[0])
     default_ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
     used = c.execute("SELECT COALESCE(SUM(ram_mb),0) mb FROM sessions WHERE node_id=? AND status IN ('requested','starting','running','idle','stopping')", (node["id"],)).fetchone()["mb"]
+    if node["driver"] == "android-emulator" and int(used) > 0:
+        return 0
     free_mb = max(0, int(node["total_mb"]) - reserve - int(used))
     if requested_ram_mb is not None:
         return 1 if free_mb >= requested_ram_mb else 0
@@ -146,6 +149,7 @@ class Heartbeat(BaseModel):
     gpu: str = "integrated"
     driver: str = "none"
     version: str = "dev"
+    stream_url: str = ""
 class UserCreate(BaseModel):
     label: str = Field(default="User",max_length=80)
     vm_ram_mb: int | None = Field(default=None,ge=2048,le=65536)
@@ -181,7 +185,7 @@ def admin_logout(request: Request, response: Response):
 def overview(request: Request):
     require_admin(request)
     with db() as c:
-        nodes=[dict(x) for x in c.execute("SELECT id,name,os,gpu,gpu_name,driver,storage_path,role,total_mb,available_mb,cpu,online,last_seen,version FROM nodes")]
+        nodes=[dict(x) for x in c.execute("SELECT id,name,os,gpu,gpu_name,driver,storage_path,role,total_mb,available_mb,cpu,online,last_seen,version,stream_url FROM nodes")]
         users=[dict(x) for x in c.execute("SELECT id,label,enabled,created_at,vm_ram_mb,vm_disk_gb FROM users ORDER BY created_at DESC")]
         sessions=[dict(x) for x in c.execute("SELECT * FROM sessions ORDER BY created_at DESC")]
         queue=[dict(x) for x in c.execute("SELECT q.id,u.label,q.created_at FROM queue q JOIN users u ON u.id=q.user_id ORDER BY q.created_at")]
@@ -268,8 +272,8 @@ def heartbeat(node_id: str, data: Heartbeat, x_node_token: str=Header(default=""
     node_auth(node_id,x_node_token)
     with db() as c:
         expire_idle_sessions(c)
-        c.execute("""UPDATE nodes SET total_mb=?,available_mb=?,cpu=?,gpu_name=?,gpu=?,driver=?,online=1,last_seen=?,version=? WHERE id=?""",
-          (data.total_mb,data.available_mb,data.cpu,data.gpu_name,data.gpu,data.driver,ts(),data.version,node_id))
+        c.execute("""UPDATE nodes SET total_mb=?,available_mb=?,cpu=?,gpu_name=?,gpu=?,driver=?,online=1,last_seen=?,version=?,stream_url=? WHERE id=?""",
+          (data.total_mb,data.available_mb,data.cpu,data.gpu_name,data.gpu,data.driver,ts(),data.version,data.stream_url,node_id))
         schedule_waiting(c)
     return {"ok":True,"desired_version":"main"}
 
