@@ -75,16 +75,24 @@ echo.
 echo Checking Windows virtualization support...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=Get-ComputerInfo; Write-Host ('Windows edition: '+$c.WindowsProductName); $f=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; if($f){Write-Host ('Hyper-V feature: '+$f.State)}else{Write-Host 'Hyper-V feature is unavailable on this Windows edition.'}; Write-Host 'CPU virtualization status:'; Get-CimInstance Win32_Processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled"
 echo.
-echo Hyper-V is only a prerequisite check here. EasyLearn does not yet provision Android VMs.
+echo The master API is starting. The local Windows worker uses worker.bat and the Hyper-V adapter.
 echo.
 
-set /p "EL_ADMIN_PASSWORD=Choose a new EasyLearn admin password: "
-if not defined EL_ADMIN_PASSWORD (
-  echo Admin password cannot be empty.
-  pause
-  exit /b 1
+if not exist "data" mkdir "data"
+if exist "data\app_secret.txt" (
+  set /p "EL_APP_SECRET="<"data\app_secret.txt"
+) else (
+  for /f %%S in ('powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))"') do set "EL_APP_SECRET=%%S"
+  >"data\app_secret.txt" echo %EL_APP_SECRET%
 )
-for /f %%S in ('powershell -NoProfile -Command "[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))"') do set "EL_APP_SECRET=%%S"
+if not exist "data\easylearn.db" (
+  set /p "EL_ADMIN_PASSWORD=Create the initial EasyLearn admin password: "
+  if not defined EL_ADMIN_PASSWORD (
+    echo Admin password cannot be empty.
+    pause
+    exit /b 1
+  )
+)
 set "EL_VM_DRIVER=none"
 set "EL_MASTER_URL=http://127.0.0.1:8000"
 
