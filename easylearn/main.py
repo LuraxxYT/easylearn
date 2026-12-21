@@ -280,13 +280,13 @@ def node_work(node_id: str, x_node_token: str=Header(default="")):
         rows=c.execute("SELECT * FROM sessions WHERE node_id=? AND status='requested'",(node_id,)).fetchall()
         stopping=c.execute("SELECT s.id,u.vm_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.node_id=? AND s.status='stopping'",(node_id,)).fetchall()
         node=c.execute("SELECT storage_path FROM nodes WHERE id=?",(node_id,)).fetchone()
+        jobs=[]
+        for x in rows:
+            item=dict(x)
+            user=c.execute("SELECT vm_id FROM users WHERE id=?", (item["user_id"],)).fetchone()
+            item.update({"vm_id":user["vm_id"],"storage_path":node["storage_path"]})
+            jobs.append(item)
         for r in rows: c.execute("UPDATE sessions SET status='starting' WHERE id=?",(r["id"],))
-    jobs=[]
-    for x in rows:
-        item=dict(x)
-        user=c.execute("SELECT vm_id FROM users WHERE id=?", (item["user_id"],)).fetchone()
-        item.update({"vm_id":user["vm_id"],"storage_path":node["storage_path"]})
-        jobs.append(item)
     return {"jobs":jobs,"stop_jobs":[{"session_id":x["id"],"vm_id":x["vm_id"]} for x in stopping]}
 
 @app.post("/api/node/{node_id}/session/{session_id}/status")
