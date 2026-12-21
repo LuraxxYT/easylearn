@@ -12,6 +12,7 @@ import socket
 import subprocess
 import time
 import urllib.request
+import psutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -122,6 +123,16 @@ def _port_open() -> bool:
         return sock.connect_ex(("127.0.0.1", PORT)) == 0
 
 
+def _scrmux_process_running() -> bool:
+    for proc in psutil.process_iter(["name"]):
+        try:
+            if (proc.info.get("name") or "").lower() == "scrmux.exe":
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
+
+
 def ensure_stream_service() -> str:
     if os.name != "nt":
         raise StreamServiceError("Scrmux streaming adapter is configured for Windows workers only.")
@@ -139,7 +150,10 @@ def ensure_stream_service() -> str:
         platform_tools = str(Path(sdk) / "platform-tools")
         os.environ["PATH"] = platform_tools + os.pathsep + os.environ.get("PATH", "")
 
-    if not _port_open():
+    if _port_open() and not _scrmux_process_running():
+        raise StreamServiceError("Port 8081 wird bereits von einem anderen Programm verwendet.")
+    proc = None
+    if not _port_open() and not _scrmux_process_running():
         log = root / "scrmux.log"
         with log.open("ab") as output:
             proc = subprocess.Popen(
@@ -149,18 +163,16 @@ def ensure_stream_service() -> str:
                 stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
-        deadline = time.time() + 40
-        while time.time() < deadline:
-            if _port_open():
-                break
-            if proc.poll() is not None:
-                tail = ""
-                try:
-                    tail = log.read_text(encoding="utf-8", errors="replace")[-3000:]
-                except Exception:
-                    pass
-                raise StreamServiceError("Scrmux konnte nicht starten. " + tail)
-            time.sleep(1)
-        else:
-            raise StreamServiceError("Scrmux hat Port 8081 nicht geöffnet.")
+    deadline = time.time() + 40
+    while not _port_open() and time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            tail = ""
+            try:
+                tail = log.read_text(encoding="utf-8", errors="replace")[-3000:]
+            except Exception:
+                pass
+            raise StreamServiceError("Scrmux konnte nicht starten. " + tail)
+        time.sleep(1)
+    if not _port_open():
+        raise StreamServiceError("Scrmux hat Port 8081 nicht geöffnet.")
     return public_url
