@@ -1,5 +1,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+if (-not (Test-Path "E:\\")) { throw "The master requires an E: drive for VM storage." }
+New-Item -ItemType Directory -Force -Path "E:\\EasyLearn\\VMs" | Out-Null
 if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw "Python 3.11+ is required." }
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
