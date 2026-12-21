@@ -29,6 +29,9 @@ def stop_guest(vm_id, session_id=None):
     if DRIVER == "redroid" and platform.system() == "Linux":
         from redroid import stop
         stop(vm_id)
+    elif DRIVER == "android-emulator" and platform.system() == "Windows":
+        from android_emulator import stop
+        stop(vm_id)
     elif DRIVER == "hyperv" and platform.system() == "Windows":
         from hyperv import stop
         stop(session_id)
@@ -52,6 +55,9 @@ def start_guest(job):
     target.mkdir(parents=True,exist_ok=True)
     if DRIVER == "redroid" and platform.system() == "Linux":
         from redroid import start
+        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
+    if DRIVER == "android-emulator" and platform.system() == "Windows":
+        from android_emulator import start
         return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
     if DRIVER == "hyperv" and platform.system() == "Windows":
         from hyperv import create_and_start
