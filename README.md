@@ -69,3 +69,12 @@ With 4 GiB reserve and 4 GiB per VM:
 - 64 GiB node: 15 VMs
 
 The master is not special: it contributes capacity only after its local worker agent registers it as a node.
+
+## One-click Windows launchers
+
+- Run `master.bat` on the Windows master. It installs Git and Python 3.11 through winget if needed, clones/updates this repository, creates a virtual environment, installs Python requirements, checks the E: drive and Windows virtualization support, then starts the FastAPI master.
+- In the admin panel, register the master node. Then run `worker.bat` on the master itself and enter the master URL, node ID and one-time node token. This starts its local telemetry agent.
+- Run `worker.bat` on each Windows worker and enter that worker's credentials from the admin panel.
+- Linux workers can run `bash worker-linux.sh` after installing Git, Python 3.11+, and the distribution's KVM/libvirt packages.
+
+The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Hyper-V or install third-party kernel drivers. Hyper-V/KVM checks are diagnostic only. The VM provisioning adapter is not yet implemented, so the launchers deliberately keep `EL_VM_DRIVER=none`; they do not claim that Android guests can boot. Do not change that setting to `hyperv` or `libvirt` until a matching tested provisioning adapter exists.
