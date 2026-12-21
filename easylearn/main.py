@@ -147,6 +147,9 @@ class UserCreate(BaseModel):
     label: str = Field(default="User",max_length=80)
     vm_ram_mb: int | None = Field(default=None,ge=512,le=65536)
     vm_disk_gb: int | None = Field(default=None,ge=8,le=512)
+class UserResourcesIn(BaseModel):
+    vm_ram_mb: int | None = Field(default=None,ge=512,le=65536)
+    vm_disk_gb: int | None = Field(default=None,ge=8,le=512)
 class SettingsIn(BaseModel):
     vm_ram_mb: int = Field(ge=512,le=65536)
     reserve_mb: int = Field(ge=512,le=262144)
@@ -218,6 +221,15 @@ def create_user(data: UserCreate, request: Request):
         c.execute("INSERT INTO users(id,label,code_hash,enabled,created_at,vm_ram_mb,vm_disk_gb) VALUES(?,?,?,?,?,?,?)",
                   (uid,data.label,digest(code),1,ts(),data.vm_ram_mb,data.vm_disk_gb))
     return {"id":uid,"label":data.label,"code":code,"vm_ram_mb":data.vm_ram_mb,"vm_disk_gb":data.vm_disk_gb}
+
+@app.post("/api/admin/users/{user_id}/resources")
+def update_user_resources(user_id: str, data: UserResourcesIn, request: Request):
+    require_admin(request)
+    with db() as c:
+        cur = c.execute("UPDATE users SET vm_ram_mb=?,vm_disk_gb=? WHERE id=?",
+                        (data.vm_ram_mb,data.vm_disk_gb,user_id))
+        if not cur.rowcount: raise HTTPException(404,"User not found")
+    return {"ok":True,"vm_ram_mb":data.vm_ram_mb,"vm_disk_gb":data.vm_disk_gb}
 
 @app.post("/api/admin/users/{user_id}/enabled")
 def toggle_user(user_id: str, enabled: bool, request: Request):
