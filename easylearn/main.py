@@ -185,8 +185,8 @@ def create_master(request: Request):
     nid=secrets.token_hex(12); token=secrets.token_urlsafe(36)
     with db() as c:
         if c.execute("SELECT 1 FROM nodes WHERE role='master'").fetchone(): raise HTTPException(409,"Master node already exists.")
-        c.execute("INSERT INTO nodes(id,name,os,token_hash,storage_path,role) VALUES(?,?,?,?,?,?)",(nid,"Master","windows",digest(token),r"E:\\EasyLearn\\VMs","master"))
-    return {"id":nid,"token":token,"storage_path":r"E:\\EasyLearn\\VMs","warning":"Save this token now; it is shown only once."}
+        c.execute("INSERT INTO nodes(id,name,os,token_hash,storage_path,role) VALUES(?,?,?,?,?,?)",(nid,"Master","windows",digest(token),r"E:\EasyLearn\VMs","master"))
+    return {"id":nid,"token":token,"storage_path":r"E:\EasyLearn\VMs","warning":"Save this token now; it is shown only once."}
 
 @app.post("/api/admin/nodes/{node_id}/storage")
 def update_node_storage(node_id: str, data: NodeStorageIn, request: Request):
