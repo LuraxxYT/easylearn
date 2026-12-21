@@ -103,12 +103,6 @@ def capacity(c, node, requested_ram_mb=None):
     reserve = int(c.execute("SELECT value FROM settings WHERE key='reserve_mb'").fetchone()[0])
     default_ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
     used = c.execute("SELECT COALESCE(SUM(ram_mb),0) mb FROM sessions WHERE node_id=? AND status IN ('requested','starting','running','idle','stopping')", (node["id"],)).fetchone()["mb"]
-    try:
-        driver = node["driver"]
-    except (KeyError, IndexError):
-        driver = ""
-    if driver == "android-emulator" and int(used) > 0:
-        return 0
     free_mb = max(0, int(node["total_mb"]) - reserve - int(used))
     if requested_ram_mb is not None:
         return 1 if free_mb >= requested_ram_mb else 0
