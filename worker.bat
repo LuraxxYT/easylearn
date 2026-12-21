@@ -85,10 +85,8 @@ echo On first Android boot, EasyLearn installs Aurora Store as the only extra ap
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "worker\setup-android-emulator.ps1" -SdkRoot "%EL_ANDROID_SDK_ROOT%"
 if errorlevel 1 (echo Android Emulator setup failed. & pause & exit /b 1)
-for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-NetIPConfiguration | Where-Object {$_.IPv4DefaultGateway -and $_.IPv4Address} | Select-Object -First 1 -ExpandProperty IPv4Address).IPAddress"`) do set "EL_STREAM_HOST=%%i"
-if not defined EL_STREAM_HOST set "EL_STREAM_HOST=localhost"
-set /p "EL_STREAM_PUBLIC_URL=Browser stream URL (default https://%EL_STREAM_HOST%:8081): "
-if not defined EL_STREAM_PUBLIC_URL set "EL_STREAM_PUBLIC_URL=https://%EL_STREAM_HOST%:8081"
+set /p "EL_STREAM_PUBLIC_URL=Browser-accessible HTTPS stream URL (example https://192.168.178.35:8081): "
+if not defined EL_STREAM_PUBLIC_URL set "EL_STREAM_PUBLIC_URL=https://localhost:8081"
 echo.
 echo Browser streaming will use Scrmux over authenticated HTTPS.
 echo First time only: open the stream page and create your private Scrmux account.
