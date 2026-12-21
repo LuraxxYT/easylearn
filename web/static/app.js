@@ -40,13 +40,9 @@ async function connectWithCode(code){
     if(d.session_id){
       $("#stream-container").hidden=true;
       showProgress(d.progress??4,d.stage||"Worker hat den Auftrag erhalten");
-      if(d.status==="running"){
-        startActivity(d.session_id);
-      }else{
-        stopProgressPolling();
-        progressTimer=setInterval(()=>pollSession(d.session_id,code),2000);
-        await pollSession(d.session_id,code);
-      }
+      stopProgressPolling();
+      progressTimer=setInterval(()=>pollSession(d.session_id,code),2000);
+      await pollSession(d.session_id,code);
     }else{
       $("#stream-container").hidden=true;
       $("#vm-progress").hidden=true;
