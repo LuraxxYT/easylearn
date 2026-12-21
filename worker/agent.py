@@ -26,7 +26,7 @@ def _status(client, session_id, value):
 
 def stop_guest(session_id):
     if DRIVER == "hyperv" and platform.system() == "Windows":
-        from worker.hyperv import stop
+        from hyperv import stop
         stop(session_id)
     elif DRIVER == "libvirt" and platform.system() == "Linux":
         if not session_id or any(ch not in "0123456789abcdef" for ch in session_id):
@@ -47,7 +47,7 @@ def start_guest(job):
         raise RuntimeError("VM storage path must be absolute: "+storage)
     target.mkdir(parents=True,exist_ok=True)
     if DRIVER == "hyperv" and platform.system() == "Windows":
-        from worker.hyperv import create_and_start
+        from hyperv import create_and_start
         return create_and_start(session_id,storage,int(job["ram_mb"]),int(job["disk_gb"]))
     if DRIVER == "libvirt" and platform.system() == "Linux":
         raise RuntimeError("The libvirt provisioning adapter is not implemented yet")
