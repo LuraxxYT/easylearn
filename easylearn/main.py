@@ -103,6 +103,7 @@ def schedule_waiting(c):
         c.execute("DELETE FROM queue WHERE id=?", (q["queue_id"],))
 
 class LoginIn(BaseModel): password: str
+class ConnectIn(BaseModel): code: str = Field(min_length=16,max_length=16)
 class NodeCreate(BaseModel):
     name: str = Field(min_length=1,max_length=80)
     os: str = Field(pattern="^(windows|linux)$")
@@ -125,11 +126,11 @@ def home():
     return (ROOT/"web"/"index.html").read_text(encoding="utf-8")
 
 @app.post("/api/admin/login")
-def admin_login(data: LoginIn, response: Response):
+def admin_login(data: LoginIn, request: Request, response: Response):
     with db() as c: saved=c.execute("SELECT password_hash FROM admins WHERE id=1").fetchone()[0]
     if not pw_check(data.password,saved): raise HTTPException(401,"Invalid password")
     token=secrets.token_urlsafe(32); ADMIN_SESSIONS[token]=ts()+8*3600
-    response.set_cookie("el_admin",token,httponly=True,samesite="strict",secure=True,max_age=8*3600)
+    response.set_cookie("el_admin",token,httponly=True,samesite="strict",secure=(request.url.scheme == "https"),max_age=8*3600)
     return {"ok":True}
 
 @app.post("/api/admin/logout")
@@ -218,7 +219,8 @@ def node_session_status(node_id: str, session_id: str, status: str, x_node_token
     return {"ok":True}
 
 @app.post("/api/connect")
-def connect_user(code: str):
+def connect_user(data: ConnectIn):
+    code = data.code
     with db() as c:
         user=c.execute("SELECT * FROM users WHERE code_hash=?",(digest(code.strip().upper()),)).fetchone()
         if not user or not user["enabled"]: raise HTTPException(403,"Invalid or disabled code")
