@@ -1,0 +1,245 @@
+from __future__ import annotations
+import os, sqlite3, secrets, hashlib, hmac, time, string, json
+from pathlib import Path
+from contextlib import contextmanager
+from typing import Optional
+from fastapi import FastAPI, HTTPException, Request, Response, Header
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parents[1]
+DB_PATH = Path(os.getenv("EL_DB_PATH", str(ROOT / "data" / "easylearn.db")))
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+ADMIN_PASSWORD = os.getenv("EL_ADMIN_PASSWORD", "")
+APP_SECRET = os.getenv("EL_APP_SECRET", "")
+VM_RAM_DEFAULT = int(os.getenv("EL_VM_RAM_MB", "4096"))
+RESERVE_DEFAULT = int(os.getenv("EL_RESERVE_RAM_MB", "4096"))
+VM_DISK_GB_DEFAULT = int(os.getenv("EL_VM_DISK_GB", "32"))
+IDLE_SECONDS = int(os.getenv("EL_IDLE_MINUTES", "10")) * 60
+CODE_ALPHABET = string.ascii_uppercase + string.digits
+app = FastAPI(title="EasyLearn", version="0.1.0")
+
+@contextmanager
+def db():
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA journal_mode=WAL")
+    try:
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+def ts() -> int: return int(time.time())
+def digest(value: str) -> str:
+    return hmac.new(APP_SECRET.encode(), value.encode(), hashlib.sha256).hexdigest()
+def pw_hash(value: str, salt: bytes | None = None) -> str:
+    salt = salt or secrets.token_bytes(16)
+    return salt.hex() + "$" + hashlib.pbkdf2_hmac("sha256", value.encode(), salt, 310000).hex()
+def pw_check(value: str, stored: str) -> bool:
+    try:
+        s, d = stored.split("$", 1)
+        got = hashlib.pbkdf2_hmac("sha256", value.encode(), bytes.fromhex(s), 310000).hex()
+        return hmac.compare_digest(got, d)
+    except Exception: return False
+
+def init():
+    if len(APP_SECRET) < 32: raise RuntimeError("EL_APP_SECRET must be at least 32 characters.")
+    if not ADMIN_PASSWORD: raise RuntimeError("Set EL_ADMIN_PASSWORD before first startup.")
+    with db() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY CHECK(id=1), password_hash TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, name TEXT NOT NULL, os TEXT NOT NULL,
+          gpu TEXT NOT NULL DEFAULT 'unknown', driver TEXT NOT NULL DEFAULT 'none',
+          token_hash TEXT NOT NULL, total_mb INTEGER NOT NULL DEFAULT 0, available_mb INTEGER NOT NULL DEFAULT 0,
+          cpu REAL NOT NULL DEFAULT 0, gpu_name TEXT NOT NULL DEFAULT '', online INTEGER NOT NULL DEFAULT 0,
+          last_seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+          node_id TEXT REFERENCES nodes(id), status TEXT NOT NULL, created_at INTEGER NOT NULL,
+          last_active INTEGER NOT NULL, ram_mb INTEGER NOT NULL, disk_gb INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL REFERENCES users(id),
+          created_at INTEGER NOT NULL);
+        """)
+        if not c.execute("SELECT id FROM admins WHERE id=1").fetchone():
+            c.execute("INSERT INTO admins(id,password_hash) VALUES(1,?)", (pw_hash(ADMIN_PASSWORD),))
+        for k,v in {"vm_ram_mb":str(VM_RAM_DEFAULT),"reserve_mb":str(RESERVE_DEFAULT),"disk_gb":str(VM_DISK_GB_DEFAULT)}.items():
+            c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",(k,v))
+
+ADMIN_SESSIONS: dict[str,int] = {}
+@app.on_event("startup")
+def startup(): init()
+
+def require_admin(request: Request):
+    token = request.cookies.get("el_admin", "")
+    if not token or ADMIN_SESSIONS.get(token, 0) < ts(): raise HTTPException(401, "Admin login required")
+
+def node_auth(node_id: str, token: str):
+    with db() as c:
+        row = c.execute("SELECT token_hash FROM nodes WHERE id=?", (node_id,)).fetchone()
+    if not row or not hmac.compare_digest(row["token_hash"], digest(token)):
+        raise HTTPException(401, "Invalid node credentials")
+
+def capacity(c, node):
+    reserve = int(c.execute("SELECT value FROM settings WHERE key='reserve_mb'").fetchone()[0])
+    ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
+    running = c.execute("SELECT COUNT(*) n FROM sessions WHERE node_id=? AND status IN ('starting','running','idle')", (node["id"],)).fetchone()["n"]
+    by_ram = max(0, (int(node["total_mb"]) - reserve) // ram)
+    return max(0, by_ram - running)
+
+def schedule_waiting(c):
+    waiting = c.execute("SELECT q.id queue_id,q.user_id FROM queue q ORDER BY q.created_at").fetchall()
+    for q in waiting:
+        nodes = c.execute("SELECT * FROM nodes WHERE online=1 ORDER BY (available_mb - cpu*20) DESC").fetchall()
+        chosen = next((n for n in nodes if capacity(c,n)>0), None)
+        if not chosen: break
+        ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
+        disk = int(c.execute("SELECT value FROM settings WHERE key='disk_gb'").fetchone()[0])
+        sid = secrets.token_hex(16)
+        c.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?)",(sid,q["user_id"],chosen["id"],"requested",ts(),ts(),ram,disk))
+        c.execute("DELETE FROM queue WHERE id=?", (q["queue_id"],))
+
+class LoginIn(BaseModel): password: str
+class NodeCreate(BaseModel):
+    name: str = Field(min_length=1,max_length=80)
+    os: str = Field(pattern="^(windows|linux)$")
+class Heartbeat(BaseModel):
+    total_mb: int = Field(ge=512)
+    available_mb: int = Field(ge=0)
+    cpu: float = Field(ge=0,le=100)
+    gpu_name: str = ""
+    gpu: str = "integrated"
+    driver: str = "none"
+    version: str = "dev"
+class UserCreate(BaseModel): label: str = Field(default="User",max_length=80)
+class SettingsIn(BaseModel):
+    vm_ram_mb: int = Field(ge=512,le=65536)
+    reserve_mb: int = Field(ge=512,le=262144)
+    disk_gb: int = Field(default=32,ge=8,le=512)
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return (ROOT/"web"/"index.html").read_text(encoding="utf-8")
+
+@app.post("/api/admin/login")
+def admin_login(data: LoginIn, response: Response):
+    with db() as c: saved=c.execute("SELECT password_hash FROM admins WHERE id=1").fetchone()[0]
+    if not pw_check(data.password,saved): raise HTTPException(401,"Invalid password")
+    token=secrets.token_urlsafe(32); ADMIN_SESSIONS[token]=ts()+8*3600
+    response.set_cookie("el_admin",token,httponly=True,samesite="strict",secure=True,max_age=8*3600)
+    return {"ok":True}
+
+@app.post("/api/admin/logout")
+def admin_logout(request: Request, response: Response):
+    token=request.cookies.get("el_admin",""); ADMIN_SESSIONS.pop(token,None)
+    response.delete_cookie("el_admin"); return {"ok":True}
+
+@app.get("/api/admin/overview")
+def overview(request: Request):
+    require_admin(request)
+    with db() as c:
+        nodes=[dict(x) for x in c.execute("SELECT id,name,os,gpu,gpu_name,driver,total_mb,available_mb,cpu,online,last_seen,version FROM nodes")]
+        users=[dict(x) for x in c.execute("SELECT id,label,enabled,created_at FROM users ORDER BY created_at DESC")]
+        sessions=[dict(x) for x in c.execute("SELECT * FROM sessions ORDER BY created_at DESC")]
+        queue=[dict(x) for x in c.execute("SELECT q.id,u.label,q.created_at FROM queue q JOIN users u ON u.id=q.user_id ORDER BY q.created_at")]
+        settings={x["key"]:int(x["value"]) for x in c.execute("SELECT * FROM settings")}
+    return {"nodes":nodes,"users":users,"sessions":sessions,"queue":queue,"settings":settings}
+
+@app.post("/api/admin/nodes")
+def create_node(data: NodeCreate, request: Request):
+    require_admin(request); nid=secrets.token_hex(12); token=secrets.token_urlsafe(36)
+    with db() as c: c.execute("INSERT INTO nodes(id,name,os,token_hash) VALUES(?,?,?,?)",(nid,data.name,data.os,digest(token)))
+    return {"id":nid,"token":token,"warning":"Copy this token now. It cannot be retrieved again."}
+
+@app.post("/api/admin/users")
+def create_user(data: UserCreate, request: Request):
+    require_admin(request)
+    code="".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+    uid=secrets.token_hex(12)
+    with db() as c: c.execute("INSERT INTO users VALUES(?,?,?,?,?)",(uid,data.label,digest(code),1,ts()))
+    return {"id":uid,"label":data.label,"code":code}
+
+@app.post("/api/admin/users/{user_id}/enabled")
+def toggle_user(user_id: str, enabled: bool, request: Request):
+    require_admin(request)
+    with db() as c:
+        cur=c.execute("UPDATE users SET enabled=? WHERE id=?",(int(enabled),user_id))
+        if not cur.rowcount: raise HTTPException(404,"User not found")
+        if not enabled:
+            c.execute("DELETE FROM queue WHERE user_id=?",(user_id,))
+            c.execute("UPDATE sessions SET status='stopping' WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user_id,))
+    return {"ok":True}
+
+@app.post("/api/admin/settings")
+def update_settings(data: SettingsIn, request: Request):
+    require_admin(request)
+    with db() as c:
+        for k,v in data.model_dump().items(): c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,str(v)))
+        schedule_waiting(c)
+    return {"ok":True}
+
+@app.post("/api/admin/password")
+def change_password(data: LoginIn, request: Request):
+    require_admin(request)
+    if len(data.password)<14: raise HTTPException(400,"Use at least 14 characters.")
+    with db() as c: c.execute("UPDATE admins SET password_hash=? WHERE id=1",(pw_hash(data.password),))
+    ADMIN_SESSIONS.clear()
+    return {"ok":True,"message":"Password changed; log in again."}
+
+@app.post("/api/node/{node_id}/heartbeat")
+def heartbeat(node_id: str, data: Heartbeat, x_node_token: str=Header(default="")):
+    node_auth(node_id,x_node_token)
+    with db() as c:
+        c.execute("""UPDATE nodes SET total_mb=?,available_mb=?,cpu=?,gpu_name=?,gpu=?,driver=?,online=1,last_seen=?,version=? WHERE id=?""",
+          (data.total_mb,data.available_mb,data.cpu,data.gpu_name,data.gpu,data.driver,ts(),data.version,node_id))
+        schedule_waiting(c)
+    return {"ok":True,"desired_version":"main"}
+
+@app.get("/api/node/{node_id}/work")
+def node_work(node_id: str, x_node_token: str=Header(default="")):
+    node_auth(node_id,x_node_token)
+    with db() as c:
+        rows=c.execute("SELECT * FROM sessions WHERE node_id=? AND status='requested'",(node_id,)).fetchall()
+        for r in rows: c.execute("UPDATE sessions SET status='starting' WHERE id=?",(r["id"],))
+    # A node agent must acknowledge only after its real hypervisor successfully creates the guest.
+    return {"jobs":[dict(x) for x in rows]}
+
+@app.post("/api/node/{node_id}/session/{session_id}/status")
+def node_session_status(node_id: str, session_id: str, status: str, x_node_token: str=Header(default="")):
+    node_auth(node_id,x_node_token)
+    if status not in {"running","failed","stopped"}: raise HTTPException(400,"Unsupported status")
+    with db() as c:
+        cur=c.execute("UPDATE sessions SET status=?,last_active=? WHERE id=? AND node_id=?",(status,ts(),session_id,node_id))
+        if not cur.rowcount: raise HTTPException(404,"Session not found")
+        schedule_waiting(c)
+    return {"ok":True}
+
+@app.post("/api/connect")
+def connect_user(code: str):
+    with db() as c:
+        user=c.execute("SELECT * FROM users WHERE code_hash=?",(digest(code.strip().upper()),)).fetchone()
+        if not user or not user["enabled"]: raise HTTPException(403,"Invalid or disabled code")
+        active=c.execute("SELECT * FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user["id"],)).fetchone()
+        if active:
+            c.execute("UPDATE sessions SET last_active=?,status=CASE WHEN status='idle' THEN 'running' ELSE status END WHERE id=?",(ts(),active["id"]))
+            return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"]}
+        qid=secrets.token_hex(12)
+        c.execute("INSERT OR IGNORE INTO queue VALUES(?,?,?)",(qid,user["id"],ts()))
+        schedule_waiting(c)
+        active=c.execute("SELECT * FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user["id"],)).fetchone()
+        if active: return {"status":active["status"],"session_id":active["id"],"node_id":active["node_id"]}
+        pos=c.execute("SELECT COUNT(*) n FROM queue WHERE created_at <= (SELECT created_at FROM queue WHERE user_id=?)",(user["id"],)).fetchone()["n"]
+        return {"status":"queued","position":pos}
+
+@app.post("/api/session/{session_id}/activity")
+def activity(session_id: str):
+    with db() as c:
+        cur=c.execute("UPDATE sessions SET last_active=?,status='running' WHERE id=? AND status IN ('running','idle')",(ts(),session_id))
+        if not cur.rowcount: raise HTTPException(404,"Session unavailable")
+    return {"ok":True}
+
+@app.get("/api/health")
+def health(): return {"ok":True,"service":"EasyLearn","version":"0.1.0"}
