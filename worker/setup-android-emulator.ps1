@@ -33,12 +33,23 @@ if ($LASTEXITCODE -ne 0) { throw "Android SDK-Lizenzen konnten nicht bestätigt 
 Write-Host "Installiere Emulator, ADB, Build-Tools und Android 35 Google APIs..."
 & $sdkmanager "--sdk_root=$SdkRoot" "platform-tools" "emulator" "build-tools;35.0.0" "system-images;android-35;google_apis;x86_64"
 if ($LASTEXITCODE -ne 0) { throw "Android SDK-Pakete konnten nicht installiert werden." }
+$feature = Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -ErrorAction SilentlyContinue
+if ($feature -and $feature.State -ne "Enabled") {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All -NoRestart | Out-Null
+    throw "Windows-Hypervisorplattform wurde aktiviert. Starte Windows jetzt neu und führe worker.bat danach erneut aus."
+  } else {
+    throw "Windows-Hypervisorplattform fehlt. Starte worker.bat als Administrator, damit EasyLearn sie aktivieren kann, und starte Windows danach neu."
+  }
+}
 $accel = Join-Path $SdkRoot "emulator\emulator.exe"
 if (Test-Path $accel) {
   Write-Host "Prüfe Hardwarebeschleunigung..."
   & $accel -accel-check
   if ($LASTEXITCODE -ne 0) {
-    Write-Warning "WHPX ist nicht einsatzbereit. Aktiviere in Windows-Features 'Windows-Hypervisorplattform', aktiviere CPU-Virtualisierung im BIOS und starte Windows neu."
+    throw "WHPX ist nicht einsatzbereit. Aktiviere CPU-Virtualisierung im BIOS, starte Windows neu und prüfe emulator -accel-check."
   }
 }
 try {
