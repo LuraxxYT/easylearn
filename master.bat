@@ -80,19 +80,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$r=Get-NetFirewallRule -
 if errorlevel 1 (echo Tailscale firewall setup failed. & pause & exit /b 1)
 echo.
 echo.
-echo Setting up a permanent public HTTPS address with ngrok...
-where ngrok >nul 2>nul
-if errorlevel 1 (
-  echo Installing ngrok from Microsoft Store...
-  winget install ngrok -s msstore --accept-package-agreements --accept-source-agreements
-  if errorlevel 1 (echo ERROR: ngrok installation failed. & pause & exit /b 1)
-  where ngrok >nul 2>nul
-  if errorlevel 1 (
-    echo ngrok was installed. Close this window and run master.bat again so Windows can refresh PATH.
-    pause
-    exit /b 1
-  )
-)
+echo.
+echo Public internet access is disabled for now.
+echo EasyLearn master and worker communicate privately over Tailscale.
+echo The public address can be configured after the local system works.
+echo.
 if not exist "data" mkdir "data"
 if not exist "data\ngrok_configured.txt" (
   echo.
@@ -144,7 +136,7 @@ set "EL_MASTER_URL=http://127.0.0.1:8000"
 
 echo.
 echo Starting EasyLearn master at http://127.0.0.1:8000
-echo Public users use the stable HTTPS address saved in data\public_url.txt.
+echo Open the admin panel locally at http://127.0.0.1:8000/.
 echo Workers must use the private Tailscale address shown above, not the public URL.
 echo Keep this window open while the master is running.
 echo Register the master node in the admin panel, then run worker.bat.
