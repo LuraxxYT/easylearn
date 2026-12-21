@@ -73,9 +73,14 @@ if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
 
 echo.
 echo Checking Windows virtualization support...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=Get-ComputerInfo; Write-Host ('Windows edition: '+$c.WindowsProductName); $f=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; if($f){Write-Host ('Hyper-V feature: '+$f.State)}else{Write-Host 'Hyper-V feature is unavailable on this Windows edition.'}; Write-Host 'CPU virtualization status:'; Get-CimInstance Win32_Processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; $hv=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; Write-Host ('Hyper-V feature: '+$(if($hv){$hv.State}else{'not detected'})); if($cs.HypervisorPresent){Write-Host 'CPU virtualization: YES - Hyper-V hypervisor is running.'} elseif($cpu.VirtualizationFirmwareEnabled){Write-Host 'CPU virtualization: YES - firmware virtualization is enabled.'} else {Write-Host 'CPU virtualization: UNKNOWN - Windows did not confirm it; this is not reported as FALSE.'}"
 echo.
-echo The master API is starting. The local Windows worker uses worker.bat and the Hyper-V adapter.
+echo Configuring Tailscale access to the master API...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$r=Get-NetFirewallRule -DisplayName 'EasyLearn Tailscale Master' -ErrorAction SilentlyContinue; if(-not $r){$a='advfirewall firewall add rule name="EasyLearn Tailscale Master" dir=in action=allow protocol=TCP localport=8000 remoteip=100.64.0.0/10'; $p=Start-Process -FilePath netsh.exe -ArgumentList $a -Verb RunAs -Wait -PassThru; if($p.ExitCode -ne 0){Write-Host 'ERROR: Could not create the Tailscale firewall rule.'; exit 1}}; Write-Host 'Tailscale firewall rule is ready.'; if(Get-Command tailscale -ErrorAction SilentlyContinue){$ip=(& tailscale ip -4 | Select-Object -First 1); if($ip){Write-Host ('Open EasyLearn at http://'+$ip+':8000/')}} else {Write-Host 'Tailscale CLI not found; use this PC Tailscale IPv4 address with port 8000.'}"
+if errorlevel 1 (echo Tailscale firewall setup failed. & pause & exit /b 1)
+echo.
+echo The master API listens on all network interfaces. Access is allowed from your Tailscale network only.
+echo The local Windows worker uses worker.bat and the Hyper-V adapter.
 echo.
 
 if not exist "data" mkdir "data"
