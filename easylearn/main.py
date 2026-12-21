@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, sqlite3, secrets, hashlib, hmac, time, string, json
+import os, sqlite3, secrets, hashlib, hmac, time, string, json, subprocess
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Optional
@@ -289,6 +289,36 @@ def activity(session_id: str):
         cur=c.execute("UPDATE sessions SET last_active=?,status='running' WHERE id=? AND status IN ('running','idle')",(ts(),session_id))
         if not cur.rowcount: raise HTTPException(404,"Session unavailable")
     return {"ok":True}
+
+@app.post("/api/admin/android-image")
+def start_android_image_download(request: Request):
+    require_admin(request)
+    if os.name != "nt": raise HTTPException(400,"Der automatische BlissOS-Downloader ist derzeit nur für Windows verfügbar.")
+    script=ROOT/"scripts"/"download_android.ps1"
+    if not script.is_file(): raise HTTPException(500,"Downloader-Skript fehlt.")
+    target=Path(r"E:\\EasyLearn\\VMs\\images")
+    target.mkdir(parents=True,exist_ok=True)
+    state=target/"android-image-status.json"
+    if state.exists():
+        try:
+            current=json.loads(state.read_text(encoding="utf-8-sig"))
+            if current.get("state") in {"downloading-checksum","downloading","verifying"}:
+                return {"ok":True,"state":current.get("state"),"message":"Download läuft bereits."}
+        except Exception: pass
+    log=target/"android-image-download.log"
+    with log.open("a",encoding="utf-8") as output:
+        subprocess.Popen(["powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",str(script)],
+          cwd=str(ROOT),stdout=output,stderr=subprocess.STDOUT,
+          creationflags=getattr(subprocess,"DETACHED_PROCESS",0)|getattr(subprocess,"CREATE_NEW_PROCESS_GROUP",0))
+    return {"ok":True,"state":"started","message":"Download gestartet. Das Image wird nach dem Download per SHA-256 geprüft."}
+
+@app.get("/api/admin/android-image")
+def android_image_status(request: Request):
+    require_admin(request)
+    state=Path(r"E:\\EasyLearn\\VMs\\images\\android-image-status.json")
+    if not state.exists(): return {"state":"not_started","message":"Noch kein Android-Image heruntergeladen."}
+    try: return json.loads(state.read_text(encoding="utf-8-sig"))
+    except Exception: return {"state":"unknown","message":"Statusdatei ist noch nicht lesbar."}
 
 @app.get("/api/health")
 def health(): return {"ok":True,"service":"EasyLearn","version":"0.3.0"}
