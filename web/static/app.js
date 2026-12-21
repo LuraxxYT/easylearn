@@ -3,11 +3,12 @@ async function connectWithCode(code){
   try{
     const d=await api("/api/connect",{method:"POST",body:JSON.stringify({code})});
     if(d.session_id){
-      startActivity(d.session_id);
+      if(d.status==="running")startActivity(d.session_id);
       say("Android-Session: "+d.status+" · "+d.session_id);
       if(d.stream_url){
         $("#stream-link").href=d.stream_url;
         $("#stream-container").hidden=false;
+        if(d.status!=="running")queueTimer=setTimeout(()=>connectWithCode(code),5000);
       }else{
         $("#stream-container").hidden=true;
         say("Android-Session: "+d.status+" · Streaming-Dienst wird vorbereitet …");
