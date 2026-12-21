@@ -75,12 +75,22 @@ echo.
 echo Checking Windows virtualization support...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; $hv=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; Write-Host ('Hyper-V feature: '+$(if($hv){$hv.State}else{'not detected'})); if($cs.HypervisorPresent){Write-Host 'CPU virtualization: YES - Hyper-V hypervisor is running.'} elseif($cpu.VirtualizationFirmwareEnabled){Write-Host 'CPU virtualization: YES - firmware virtualization is enabled.'} else {Write-Host 'CPU virtualization: UNKNOWN - Windows did not confirm it; this is not reported as FALSE.'}"
 echo.
-echo Configuring Tailscale access to the master API...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$r=Get-NetFirewallRule -DisplayName 'EasyLearn Tailscale Master' -ErrorAction SilentlyContinue; if(-not $r){$a='advfirewall firewall add rule name="EasyLearn Tailscale Master" dir=in action=allow protocol=TCP localport=8000 remoteip=100.64.0.0/10'; $p=Start-Process -FilePath netsh.exe -ArgumentList $a -Verb RunAs -Wait -PassThru; if($p.ExitCode -ne 0){Write-Host 'ERROR: Could not create the Tailscale firewall rule.'; exit 1}}; Write-Host 'Tailscale firewall rule is ready.'; if(Get-Command tailscale -ErrorAction SilentlyContinue){$ip=(& tailscale ip -4 | Select-Object -First 1); if($ip){Write-Host ('Open EasyLearn at http://'+$ip+':8000/')}} else {Write-Host 'Tailscale CLI not found; use this PC Tailscale IPv4 address with port 8000.'}"
+echo Configuring private Tailscale access to the master API...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$r=Get-NetFirewallRule -DisplayName 'EasyLearn Tailscale Master' -ErrorAction SilentlyContinue; if(-not $r){$a='advfirewall firewall add rule name="EasyLearn Tailscale Master" dir=in action=allow protocol=TCP localport=8000 remoteip=100.64.0.0/10'; $p=Start-Process -FilePath netsh.exe -ArgumentList $a -Verb RunAs -Wait -PassThru; if($p.ExitCode -ne 0){Write-Host 'ERROR: Could not create the Tailscale firewall rule.'; exit 1}}; Write-Host 'Tailscale firewall rule is ready.'; $ip=$null; if(Get-Command tailscale -ErrorAction SilentlyContinue){$ip=(& tailscale ip -4 | Select-Object -First 1)}; if(-not $ip){$ip=(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -like '100.*' -and $_.InterfaceAlias -match 'Tailscale'} | Select-Object -First 1 -ExpandProperty IPAddress)}; if($ip){Write-Host ('Private Master URL for worker: http://'+$ip+':8000')}else{Write-Host 'Use this PC Tailscale IPv4 address as the worker Master URL, port 8000.'}"
 if errorlevel 1 (echo Tailscale firewall setup failed. & pause & exit /b 1)
 echo.
-echo The master API listens on all network interfaces. Access is allowed from your Tailscale network only.
-echo The local Windows worker uses worker.bat and the Hyper-V adapter.
+echo Downloading Cloudflare Tunnel for public HTTPS access...
+if not exist "tools" mkdir "tools"
+set "CLOUDFLARED=%INSTALL_DIR%\tools\cloudflared.exe"
+if not exist "%CLOUDFLARED%" (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile '%CLOUDFLARED%'"
+  if errorlevel 1 (echo ERROR: Could not download cloudflared. & pause & exit /b 1)
+)
+"%CLOUDFLARED%" --version
+if errorlevel 1 (echo ERROR: cloudflared could not be started. & pause & exit /b 1)
+echo.
+echo Public access uses a temporary HTTPS tunnel. No router port forwarding is needed.
+echo The worker must keep using the private Tailscale Master URL, not the public URL.
 echo.
 
 if not exist "data" mkdir "data"
@@ -116,10 +126,11 @@ set "EL_VM_DRIVER=none"
 set "EL_MASTER_URL=http://127.0.0.1:8000"
 
 echo.
-echo Starting EasyLearn master at http://127.0.0.1:8000
+echo Starting EasyLearn master on port 8000...
 echo Keep this window open while the master is running.
-echo After opening the admin panel, register the master node.
-echo Then run worker.bat on this same machine using its master node token.
+echo The public HTTPS tunnel will open in a second window.
+echo Register the master node in the admin panel, then run worker.bat.
 echo.
+start "EasyLearn Public HTTPS Tunnel" cmd /k ""%CLOUDFLARED%" tunnel --url http://127.0.0.1:8000"
 ".venv\Scripts\python.exe" -m uvicorn easylearn.main:app --host 0.0.0.0 --port 8000
 pause
