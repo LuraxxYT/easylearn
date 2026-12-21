@@ -8,7 +8,9 @@ Initial control-plane implementation for a mixed Windows/Linux Android-cloud clu
 - Per-node VM capacity: floor((physical RAM - reserved RAM) / RAM per VM).
 - Defaults: 4 GiB host reserve, 4 GiB RAM per VM, 32 GiB virtual disk per VM.
 - Random 16-character uppercase alphanumeric access codes stored as keyed hashes.
-- Admin login with database-backed expiring sessions, user creation and disable/enable, node registration, resource settings, telemetry and queue.
+- Admin login with database-backed expiring sessions, user creation and disable/enable, master/worker registration, per-node VM storage settings, telemetry and queue.
+- The master appears in the same node table and uses the fixed Windows directory `E:\\EasyLearn\\VMs`. Worker storage directories can be configured individually in the admin panel and are passed to the worker before a VM job is handled.
+- No Google login is used. Users connect with their EasyLearn access code.
 - Ten-minute idle deadline: sessions without activity are marked `stopping`; compatible workers receive a stop request. Linux `libvirt` and Windows `hyperv` stop hooks are included.
 - Windows/Linux worker telemetry agent reports RAM, CPU and detected display adapter.
 - Optional Git updater script for both master and workers. It fast-forwards from the configured GitHub branch and installs Python requirements.
@@ -20,7 +22,7 @@ This is a **control-plane MVP**, not a complete Android cloud gaming platform. T
 3. a WebRTC media gateway and Android input bridge supporting multi-touch;
 4. full VM lifecycle integration. The current worker includes stop hooks only; it does not yet provision or boot Android guests.
 
-The worker agent deliberately does not pretend a VM is running if no real driver is configured. The ten-minute idle scheduler is implemented, but actual guest shutdown requires an already provisioned VM with the matching `easylearn-<session-id>` name and a correctly configured worker driver. No ISO is silently installed from an unverified moving URL. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. The Google button is visibly present but disabled until OAuth client credentials and callback URLs are configured.
+The worker agent deliberately does not pretend a VM is running if no real driver is configured. The ten-minute idle scheduler is implemented, but actual guest shutdown requires an already provisioned VM with the matching `easylearn-<session-id>` name and a correctly configured worker driver. No ISO is silently installed from an unverified moving URL. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. 
 
 ## Master setup (Windows PowerShell)
 Clone this repository to `C:\EasyLearn`, then:
