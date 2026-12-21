@@ -53,15 +53,15 @@ if exist "%INSTALL_DIR%\.git" (
 )
 
 cd /d "%INSTALL_DIR%"
-if exist ".venv\Scripts\python.exe" (
+if exist ".worker-venv\Scripts\python.exe" (
   echo Reusing existing Python environment...
 ) else (
   echo Creating Python environment...
-  py -3.11 -m venv .venv
+  py -3.11 -m venv .worker-venv
   if errorlevel 1 (echo Could not create Python environment. & pause & exit /b 1)
-  ".venv\Scripts\python.exe" -m pip install --upgrade pip
+  ".worker-venv\Scripts\python.exe" -m pip install --upgrade pip
   if errorlevel 1 (echo pip upgrade failed. & pause & exit /b 1)
-  ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+  ".worker-venv\Scripts\python.exe" -m pip install -r requirements.txt
   if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
 )
 echo.
@@ -93,5 +93,5 @@ echo First time only: open the stream page and create your private Scrmux accoun
 echo Android RAM and data-partition size are set per EasyLearn user.
 echo Keep this window open while this worker is online.
 echo.
-".venv\Scripts\python.exe" worker\agent.py
+".worker-venv\Scripts\python.exe" worker\agent.py
 pause
