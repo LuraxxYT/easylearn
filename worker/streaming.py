@@ -52,8 +52,10 @@ def _download_binary(target: Path) -> None:
     total = 0
     try:
         with urllib.request.urlopen(request, timeout=180) as response, temp.open("wb") as output:
-            if not response.geturl().startswith("https://github.com/"):
-                raise StreamServiceError("Scrmux download did not remain on GitHub HTTPS.")
+            from urllib.parse import urlparse
+            final_url = urlparse(response.geturl())
+            if final_url.scheme != "https" or not final_url.hostname:
+                raise StreamServiceError("Scrmux download did not remain on HTTPS.")
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk:
@@ -81,9 +83,12 @@ def _write_config(data_dir: Path, domain: str) -> None:
         else:
             text += f'\ndomain: "{domain}"\n'
         for key in ("jwt_secret", "mcp_secret"):
-            match = re.search(rf"(?m)^{key}\s*:\s*['\"]?([^'\"]+)['\"]?\s*$", text)
-            if not match or match.group(1).strip() in {"", "change_before_use"}:
-                text = re.sub(rf"(?m)^{key}\s*:.*$", f'{key}: "{secrets.token_urlsafe(48)}"', text) if match else text + f'\n{key}: "{secrets.token_urlsafe(48)}"\n'
+            line = re.search(rf"(?m)^{key}\s*:\s*(.*?)\s*$", text)
+            value = line.group(1).strip().strip('"').strip("'") if line else ""
+            if not line:
+                text += f'\n{key}: "{secrets.token_urlsafe(48)}"\n'
+            elif value in {"", "change_before_use"}:
+                text = text[:line.start()] + f'{key}: "{secrets.token_urlsafe(48)}"' + text[line.end():]
         if re.search(r"(?m)^disable_mcp\s*:", text):
             text = re.sub(r"(?m)^disable_mcp\s*:.*$", "disable_mcp: true", text)
         else:
