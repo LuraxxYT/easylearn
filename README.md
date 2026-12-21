@@ -1,1 +1,60 @@
-# easylearn
+# EasyLearn
+
+Initial control-plane implementation for a mixed Windows/Linux Android-cloud cluster.
+
+## Implemented in this repository
+- Windows-compatible FastAPI master and browser UI.
+- The master follows the same capacity rule as every worker when it runs a local worker agent and registers as a node.
+- Per-node VM capacity: floor((physical RAM - reserved RAM) / RAM per VM).
+- Defaults: 4 GiB host reserve, 4 GiB RAM per VM, 32 GiB virtual disk per VM.
+- Random 16-character uppercase alphanumeric access codes stored as keyed hashes.
+- Admin login, user creation and disable/enable, node registration, resource settings, telemetry and queue.
+- Windows/Linux worker telemetry agent reports RAM, CPU and detected display adapter.
+- Optional Git updater script for both master and workers. It fast-forwards from the configured GitHub branch and installs Python requirements.
+
+## Current limitations (important)
+This is a **control-plane MVP**, not a complete Android cloud gaming platform. The repository does not yet boot Android guests or stream their screens. A real deployment still needs:
+1. a tested VM driver for Linux KVM/QEMU and a separate Windows Hyper-V/WHPX driver;
+2. a selected Android guest image, verified SHA-256 checksum, and automated 32-GiB disk provisioning;
+3. a WebRTC media gateway and Android input bridge supporting multi-touch;
+4. lifecycle/idle-stop integration with the hypervisor driver.
+
+The worker agent deliberately does not pretend a VM is running if no real driver is configured. No ISO is silently installed from an unverified moving URL. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. The Google button is visibly present but disabled until OAuth client credentials and callback URLs are configured.
+
+## Master setup (Windows PowerShell)
+Clone this repository to `C:\EasyLearn`, then:
+```powershell
+cd C:\EasyLearn
+Set-ExecutionPolicy -Scope Process Bypass
+.\setup.ps1
+```
+Before running, set secure environment variables:
+```powershell
+$env:EL_ADMIN_PASSWORD = "SET-A-NEW-STRONG-PASSWORD"
+$env:EL_APP_SECRET = "GENERATE-A-UNIQUE-32-CHARACTER-OR-LONGER-SECRET"
+```
+For first local test open http://127.0.0.1:8000. Use HTTPS before exposing the service outside a trusted private network.
+
+## Worker setup
+Install Python 3.11+ and clone the same repository on each node. Install requirements:
+```powershell
+py -3.11 -m pip install -r requirements.txt
+$env:EL_MASTER_URL = "http://100.93.177.6:8000"
+$env:EL_NODE_ID = "ID-FROM-ADMIN-PANEL"
+$env:EL_NODE_TOKEN = "TOKEN-FROM-ADMIN-PANEL"
+$env:EL_VM_DRIVER = "none"
+py worker/agent.py
+```
+Linux workers use the same environment variables and command. Set the node's OS correctly when creating it in the admin panel.
+
+## Automatic updates
+Run `python scripts/updater.py` as a separate background service on **both** master and every worker. It checks GitHub every 300 seconds by default, fast-forwards the local checkout from `origin/main`, installs requirements, and optionally restarts the OS service named by `EL_SERVICE_NAME`. Set `EL_UPDATE_BRANCH` and `EL_UPDATE_INTERVAL` if needed. Do not run the updater as Administrator/root unless the service installation requires it; protect the repository directory from untrusted write access.
+
+## Capacity examples
+With 4 GiB reserve and 4 GiB per VM:
+- 8 GiB node: 1 VM
+- 16 GiB node: 3 VMs
+- 32 GiB node: 7 VMs
+- 64 GiB node: 15 VMs
+
+The master is not special: it contributes capacity only after its local worker agent registers it as a node.
