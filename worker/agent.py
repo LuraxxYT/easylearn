@@ -68,12 +68,18 @@ def start_guest(job):
 
 def main():
     headers={"X-Node-Token":NODE_TOKEN}
+    stream_url = ""
+    if DRIVER == "android-emulator" and platform.system() == "Windows":
+        from streaming import ensure_stream_service
+        stream_url = ensure_stream_service()
+        print("EasyLearn browser streaming ready:", stream_url)
     with httpx.Client(timeout=20) as client:
         while True:
             vm=psutil.virtual_memory()
             body={"total_mb":vm.total//1048576,"available_mb":vm.available//1048576,
                   "cpu":psutil.cpu_percent(interval=1),"gpu_name":gpu_name(),
-                  "gpu":"dedicated-or-integrated","driver":DRIVER,"version":NODE_VERSION}
+                  "gpu":"dedicated-or-integrated","driver":DRIVER,"version":NODE_VERSION,
+                  "stream_url":stream_url}
             try:
                 r=client.post(f"{MASTER}/api/node/{NODE_ID}/heartbeat",json=body,headers=headers)
                 r.raise_for_status()
