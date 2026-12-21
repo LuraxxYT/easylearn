@@ -75,31 +75,13 @@ echo.
 echo Checking Windows virtualization support...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; $hv=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; Write-Host ('Hyper-V feature: '+$(if($hv){$hv.State}else{'not detected'})); if($cs.HypervisorPresent){Write-Host 'CPU virtualization: YES - Hyper-V hypervisor is running.'} elseif($cpu.VirtualizationFirmwareEnabled){Write-Host 'CPU virtualization: YES - firmware virtualization is enabled.'} else {Write-Host 'CPU virtualization: UNKNOWN - Windows did not confirm it; this is not reported as FALSE.'}"
 echo.
-echo Configuring private Tailscale access to the master API...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $r=Get-NetFirewallRule -Name 'EasyLearnTailscaleMaster' -ErrorAction SilentlyContinue; if(-not $r){try{$args='advfirewall firewall add rule name=EasyLearnTailscaleMaster dir=in action=allow protocol=TCP localport=8000 remoteip=100.64.0.0/10'; $p=Start-Process -FilePath 'netsh.exe' -ArgumentList $args -Verb RunAs -Wait -PassThru; if($p.ExitCode -eq 0){Write-Host 'Tailscale firewall rule created.'}else{Write-Host 'WARNING: Firewall rule was not created. You can still use the master locally.'}}catch{Write-Host ('WARNING: Firewall setup was skipped: '+$_.Exception.Message)}}else{Write-Host 'Tailscale firewall rule already exists.'}; $ip=$null; if(Get-Command tailscale -ErrorAction SilentlyContinue){$ip=(& tailscale ip -4 | Select-Object -First 1)}; if(-not $ip){$ip=(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -like '100.*' -and $_.InterfaceAlias -match 'Tailscale'} | Select-Object -First 1 -ExpandProperty IPAddress)}; if($ip){Write-Host ('Private Master URL for worker: http://'+$ip+':8000')}else{Write-Host 'Use this PC Tailscale IPv4 address as the worker Master URL, port 8000.'}"
 echo.
 echo.
 echo.
 echo Public internet access is disabled for now.
-echo EasyLearn master and worker communicate privately over Tailscale.
 echo The public address can be configured after the local system works.
 echo.
 if not exist "data" mkdir "data"
-if not exist "data\ngrok_configured.txt" (
-  echo.
-  echo Sign in to your ngrok account and copy your Agent Authtoken from the dashboard.
-  echo The token will be stored in ngrok's local configuration, not in this repository.
-  set /p "EL_NGROK_TOKEN=Paste your ngrok authtoken here: "
-  if not defined EL_NGROK_TOKEN (echo ERROR: ngrok authtoken is required. & pause & exit /b 1)
-  ngrok config add-authtoken "!EL_NGROK_TOKEN!"
-  if errorlevel 1 (echo ERROR: Could not save the ngrok authtoken. & pause & exit /b 1)
-  >"data\ngrok_configured.txt" echo configured
-  set "EL_NGROK_TOKEN="
-)
-echo.
-echo Starting or reusing the account-assigned stable ngrok domain...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $u=$null; try{$t=Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 2; $u=($t.tunnels | Where-Object {$_.proto -eq 'https'} | Select-Object -First 1).public_url}catch{}; if(-not $u){Start-Process -FilePath 'ngrok.exe' -ArgumentList @('http','8000') -WindowStyle Minimized; for($i=0;$i -lt 25 -and -not $u;$i++){Start-Sleep -Seconds 1; try{$t=Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 2; $u=($t.tunnels | Where-Object {$_.proto -eq 'https'} | Select-Object -First 1).public_url}catch{}}}; if($u){[IO.File]::WriteAllText((Join-Path (Get-Location) 'data\public_url.txt'),$u); Write-Host ('PUBLIC EASYLEARN URL: '+$u)}else{Write-Host 'WARNING: ngrok did not report a public HTTPS URL. Check ngrok setup and try again.'; exit 1}"
-if errorlevel 1 echo WARNING: Public tunnel is not confirmed. The local master will still start.
 echo.
 if not exist "data" mkdir "data"
 if not exist "data\app_secret.txt" (
@@ -136,7 +118,7 @@ set "EL_MASTER_URL=http://127.0.0.1:8000"
 echo.
 echo Starting EasyLearn master at http://127.0.0.1:8000
 echo Open the admin panel locally at http://127.0.0.1:8000/.
-echo Workers must use the private Tailscale address shown above, not the public URL.
+echo Worker setup will follow after the master is running.
 echo Keep this window open while the master is running.
 echo Register the master node in the admin panel, then run worker.bat.
 echo.
