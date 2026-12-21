@@ -95,7 +95,7 @@ def node_auth(node_id: str, token: str):
 def capacity(c, node):
     reserve = int(c.execute("SELECT value FROM settings WHERE key='reserve_mb'").fetchone()[0])
     ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
-    running = c.execute("SELECT COUNT(*) n FROM sessions WHERE node_id=? AND status IN ('starting','running','idle')", (node["id"],)).fetchone()["n"]
+    running = c.execute("SELECT COUNT(*) n FROM sessions WHERE node_id=? AND status IN ('requested','starting','running','idle','stopping')", (node["id"],)).fetchone()["n"]
     by_ram = max(0, (int(node["total_mb"]) - reserve) // ram)
     return max(0, by_ram - running)
 
