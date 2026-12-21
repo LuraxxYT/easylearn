@@ -63,7 +63,7 @@ if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
 
 echo.
 echo Windows Android virtualization check:
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -ErrorAction SilentlyContinue; if($f){Write-Host ('WHPX: '+$f.State)}else{Write-Host 'WHPX feature not detected.'}; Get-CimInstance Win32_Processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -ErrorAction SilentlyContinue; $cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; Write-Host ('WHPX: '+$(if($f){$f.State}else{'not detected'})); if($cs.HypervisorPresent){Write-Host 'CPU virtualization: YES - Hyper-V hypervisor is running.'} elseif($cpu.VirtualizationFirmwareEnabled){Write-Host 'CPU virtualization: YES - firmware virtualization is enabled.'} else {Write-Host 'CPU virtualization: UNKNOWN - firmware flag is inconclusive; not reported as FALSE.'}"
 echo The setup script enables WHPX when possible and requests a restart if needed.
 echo.
 
