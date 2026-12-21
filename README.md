@@ -12,7 +12,7 @@ Initial control-plane implementation for a mixed Windows/Linux Android-cloud clu
 - The master appears in the same node table and uses the fixed Windows directory `E:\\EasyLearn\\VMs`. Worker storage directories can be configured individually in the admin panel and are passed to the worker before a VM job is handled.
 - No Google login is used. Users connect with their EasyLearn access code.
 - Ten-minute idle deadline: sessions without activity are marked `stopping`; Windows Hyper-V workers receive a stop request and preserve the guest disk.
-- Windows worker agent can create and boot Hyper-V Generation-1 VMs from a locally supplied ISO, using the configured per-VM RAM, disk size and node storage path.
+- Windows workers now default to the native Google Android Emulator on Windows with WHPX acceleration. Each EasyLearn user receives a persistent Android Virtual Device (AVD), per-user RAM configuration, and a configured Android data partition size. The worker keeps AVD data under that node's storage path.
 - Windows/Linux worker telemetry agent reports RAM, CPU and detected display adapter.
 - Optional Git updater script for both master and workers. It fast-forwards from the configured GitHub branch and installs Python requirements.
 
@@ -79,4 +79,4 @@ The master is not special: it contributes capacity only after its local worker a
 - Run `worker.bat` on each Windows worker and enter that worker's credentials from the admin panel. The script asks for a local Android-compatible ISO path and an optional Hyper-V virtual switch name.
 - Linux workers can run `bash worker-linux.sh` after installing Git, Python 3.11+, and the distribution's KVM/libvirt packages.
 
-The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Hyper-V or install third-party kernel drivers. The master launcher stores its app secret in the ignored `data/app_secret.txt` file so user-code hashes remain valid after restarts. The Windows worker launcher selects the Hyper-V adapter and requires a local ISO path. Do not change that setting to `hyperv` or `libvirt` until a matching tested provisioning adapter exists.
+The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Windows Hypervisor Platform. The master launcher stores its app secret in the ignored `data/app_secret.txt` file so user-code hashes remain valid after restarts. The Windows worker launcher selects the native Android Emulator adapter and installs the required SDK packages after Android Studio's command-line tools are available. Enable Windows Hypervisor Platform (WHPX) in Windows Features and enable CPU virtualization in BIOS.
