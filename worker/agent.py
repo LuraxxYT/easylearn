@@ -24,17 +24,17 @@ def _status(client, session_id, value):
                   params={"status":value},headers={"X-Node-Token":NODE_TOKEN})
     r.raise_for_status()
 
-def stop_guest(session_id):
+def stop_guest(vm_id):
     if DRIVER == "redroid" and platform.system() == "Linux":
         from redroid import stop
-        stop(session_id)
+        stop(vm_id)
     elif DRIVER == "hyperv" and platform.system() == "Windows":
         from hyperv import stop
         stop(session_id)
     elif DRIVER == "libvirt" and platform.system() == "Linux":
-        if not session_id or any(ch not in "0123456789abcdef" for ch in session_id):
+        if not vm_id or any(ch not in "0123456789abcdef" for ch in vm_id):
             raise ValueError("Invalid session ID")
-        name="easylearn-"+session_id
+        name="easylearn-"+vm_id
         subprocess.run(["virsh","destroy",name],check=False,timeout=30,capture_output=True)
         subprocess.run(["virsh","undefine",name],check=False,timeout=30,capture_output=True)
     else:
@@ -71,10 +71,10 @@ def main():
                 r=client.post(f"{MASTER}/api/node/{NODE_ID}/heartbeat",json=body,headers=headers)
                 r.raise_for_status()
                 work=client.get(f"{MASTER}/api/node/{NODE_ID}/work",headers=headers).json()
-                for session_id in work.get("stop_jobs", []):
+                for stop_job in work.get("stop_jobs", []):
                     try:
-                        stop_guest(session_id)
-                        _status(client,session_id,"stopped")
+                        stop_guest(stop_job.get("vm_id", stop_job.get("session_id", "")))
+                        _status(client,stop_job.get("session_id", ""), "stopped")
                     except Exception as exc:
                         print("EasyLearn VM stop error:",exc)
                 for job in work.get("jobs", []):
