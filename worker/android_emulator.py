@@ -33,7 +33,7 @@ def _sdk_root() -> Path:
 
 def _tool(name: str) -> Path:
     root = _sdk_root()
-    suffix = ".exe" if os.name == "nt" else ""
+    suffix = ".bat" if os.name == "nt" and name in ("sdkmanager", "avdmanager") else (".exe" if os.name == "nt" else "")
     candidates = [
         root / "cmdline-tools" / "latest" / "bin" / (name + suffix),
         root / "tools" / "bin" / (name + suffix),
@@ -47,6 +47,8 @@ def _tool(name: str) -> Path:
 
 
 def _run(args: list[str], timeout: int = 900) -> str:
+    if os.name == "nt" and str(args[0]).lower().endswith((".bat", ".cmd")):
+        args = ["cmd.exe", "/d", "/c", *args]
     p = subprocess.run(args, text=True, capture_output=True, timeout=timeout)
     if p.returncode:
         raise AndroidEmulatorError((p.stderr or p.stdout or "Android SDK command failed").strip()[-4000:])
