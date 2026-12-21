@@ -1,21 +1,55 @@
-const $=s=>document.querySelector(s);let activeSession=null;let activityTimer=null;let queueTimer=null;function startActivity(id){activeSession=id;if(activityTimer)clearInterval(activityTimer);const ping=()=>api("/api/session/"+encodeURIComponent(activeSession)+"/activity",{method:"POST"}).catch(()=>{});ping();activityTimer=setInterval(ping,30000)}window.addEventListener("pagehide",()=>{if(activityTimer)clearInterval(activityTimer);if(queueTimer)clearTimeout(queueTimer)});async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{"Content-Type":"application/json",...(opts.headers||{})}});const d=await r.json().catch(()=>({detail:r.statusText}));if(!r.ok)throw Error(d.detail||"Fehler");return d}function say(t){$("#status").textContent=t}
+const $=s=>document.querySelector(s);let activeSession=null;let activityTimer=null;let queueTimer=null;let progressTimer=null;function startActivity(id){activeSession=id;if(activityTimer)clearInterval(activityTimer);const ping=()=>api("/api/session/"+encodeURIComponent(activeSession)+"/activity",{method:"POST"}).catch(()=>{});ping();activityTimer=setInterval(ping,30000)}window.addEventListener("pagehide",()=>{if(activityTimer)clearInterval(activityTimer);if(queueTimer)clearTimeout(queueTimer);stopProgressPolling()});async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{"Content-Type":"application/json",...(opts.headers||{})}});const d=await r.json().catch(()=>({detail:r.statusText}));if(!r.ok)throw Error(d.detail||"Fehler");return d}function say(t){$("#status").textContent=t}
+function showProgress(percent,stage,detail="Die VM wird auf dem Worker erstellt. Bitte diese Seite geöffnet lassen.") {
+  const panel=$("#vm-progress");
+  panel.hidden=false;
+  const value=Math.max(0,Math.min(100,Number(percent)||0));
+  $("#progress-fill").style.width=value+"%";
+  $("#progress-percent").textContent=value+"%";
+  $("#progress-stage").textContent=stage||"Android-VM wird vorbereitet …";
+  $("#progress-detail").textContent=detail;
+}
+function stopProgressPolling(){if(progressTimer){clearInterval(progressTimer);progressTimer=null}}
+async function pollSession(sessionId,code){
+  try{
+    const s=await api("/api/session/"+encodeURIComponent(sessionId));
+    showProgress(s.progress,s.stage,s.error||"Die VM wird auf dem Worker erstellt. Bitte diese Seite geöffnet lassen.");
+    if(s.status==="running"){
+      stopProgressPolling();
+      startActivity(sessionId);
+      $("#progress-detail").textContent="Android ist bereit. Die Streaming-Oberfläche wird geladen …";
+      if(s.stream_url){
+        const frame=$("#stream-frame");
+        const target=s.stream_url.replace(/\/$/,"")+"/";
+        if(frame.dataset.src!==target){frame.src=target;frame.dataset.src=target}
+        $("#stream-container").hidden=false;
+      }else{
+        $("#progress-detail").textContent="Android läuft. Der Streaming-Dienst meldet noch keine Adresse.";
+      }
+    }else if(s.status==="failed"){
+      stopProgressPolling();
+      showProgress(0,"VM-Erstellung fehlgeschlagen",s.error||"Der Worker konnte Android nicht starten.");
+    }else if(s.status==="stopping"||s.status==="stopped"){
+      stopProgressPolling();
+      showProgress(s.progress,s.stage||"Android wurde beendet");
+    }
+  }catch(e){$("#progress-detail").textContent="Statusabfrage fehlgeschlagen: "+e.message}
+}
 async function connectWithCode(code){
   try{
     const d=await api("/api/connect",{method:"POST",body:JSON.stringify({code})});
     if(d.session_id){
-      if(d.status==="running")startActivity(d.session_id);
-      say("Android-Session: "+d.status+" · "+d.session_id);
-      if(d.stream_url){
-        $("#stream-link").href=d.stream_url;
-        $("#stream-container").hidden=false;
-        if(d.status!=="running")queueTimer=setTimeout(()=>connectWithCode(code),5000);
+      $("#stream-container").hidden=true;
+      showProgress(d.progress??4,d.stage||"Worker hat den Auftrag erhalten");
+      if(d.status==="running"){
+        startActivity(d.session_id);
       }else{
-        $("#stream-container").hidden=true;
-        say("Android-Session: "+d.status+" · Streaming-Dienst wird vorbereitet …");
-        queueTimer=setTimeout(()=>connectWithCode(code),5000);
+        stopProgressPolling();
+        progressTimer=setInterval(()=>pollSession(d.session_id,code),2000);
+        await pollSession(d.session_id,code);
       }
     }else{
       $("#stream-container").hidden=true;
+      $("#vm-progress").hidden=true;
       say("Warteschlange · Position "+d.position+" · Suche freie Android-Instanz …");
       queueTimer=setTimeout(()=>connectWithCode(code),5000);
     }
@@ -24,7 +58,12 @@ async function connectWithCode(code){
 $("#connect").onsubmit=async e=>{
   e.preventDefault();
   if(queueTimer)clearTimeout(queueTimer);
+  stopProgressPolling();
+  if(activityTimer){clearInterval(activityTimer);activityTimer=null}
   $("#stream-container").hidden=true;
+  $("#vm-progress").hidden=true;
+  $("#stream-frame").src="about:blank";
+  delete $("#stream-frame").dataset.src;
   const code=$("#code").value.trim().toUpperCase();
   say("Prüfe Zugangscode …");
   await connectWithCode(code);
