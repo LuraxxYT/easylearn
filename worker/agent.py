@@ -18,6 +18,20 @@ def gpu_name():
         return out.strip()[:300]
     except Exception: return "unknown"
 
+def stop_guest(session_id):
+    # Session IDs are generated server-side hex strings; validate before using them in a VM name.
+    if not session_id or any(ch not in "0123456789abcdef" for ch in session_id):
+        raise ValueError("Invalid session ID")
+    name = "easylearn-" + session_id
+    if DRIVER == "libvirt" and platform.system() == "Linux":
+        subprocess.run(["virsh", "destroy", name], check=False, timeout=30, capture_output=True)
+        subprocess.run(["virsh", "undefine", name], check=False, timeout=30, capture_output=True)
+    elif DRIVER == "hyperv" and platform.system() == "Windows":
+        command = f"$vm = Get-VM -Name '{name}' -ErrorAction SilentlyContinue; if ($vm) {{ Stop-VM -Name '{name}' -TurnOff -Force -ErrorAction Stop }}"
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], check=True, timeout=45, capture_output=True)
+    else:
+        raise RuntimeError("No compatible stop adapter configured for this OS/driver")
+
 def main():
     with httpx.Client(timeout=10) as client:
         while True:
@@ -28,7 +42,14 @@ def main():
             try:
                 r=client.post(f"{MASTER}/api/node/{NODE_ID}/heartbeat",json=body,headers={"X-Node-Token":NODE_TOKEN})
                 r.raise_for_status()
-                jobs=client.get(f"{MASTER}/api/node/{NODE_ID}/work",headers={"X-Node-Token":NODE_TOKEN}).json()["jobs"]
+                work=client.get(f"{MASTER}/api/node/{NODE_ID}/work",headers={"X-Node-Token":NODE_TOKEN}).json()
+                jobs=work.get("jobs", [])
+                for session_id in work.get("stop_jobs", []):
+                    try:
+                        stop_guest(session_id)
+                        client.post(f"{MASTER}/api/node/{NODE_ID}/session/{session_id}/status?status=stopped",headers={"X-Node-Token":NODE_TOKEN}).raise_for_status()
+                    except Exception as stop_exc:
+                        print("EasyLearn VM stop error:", stop_exc)
                 if jobs and DRIVER=="none":
                     for job in jobs:
                         client.post(f"{MASTER}/api/node/{NODE_ID}/session/{job['id']}/status?status=failed",headers={"X-Node-Token":NODE_TOKEN})
