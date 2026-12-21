@@ -6,6 +6,7 @@ and provides authenticated WebRTC screen/audio/input streaming.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import secrets
 import socket
@@ -36,13 +37,23 @@ def _root() -> Path:
 def _public_url() -> str:
     raw = os.getenv("EL_STREAM_PUBLIC_URL", "https://localhost:8081").strip().rstrip("/")
     parsed = urlsplit(raw)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.port not in (None, PORT):
-        raise StreamServiceError("EL_STREAM_PUBLIC_URL muss eine HTTPS-URL auf Port 8081 sein.")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise StreamServiceError("Ungültiger Port in EL_STREAM_PUBLIC_URL.") from exc
+    if parsed.scheme not in {"https", "http"} or not parsed.hostname or port not in (None, PORT):
+        raise StreamServiceError("EL_STREAM_PUBLIC_URL muss eine HTTP- oder HTTPS-URL auf Port 8081 sein.")
     host = parsed.hostname
     if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:" for ch in host):
         raise StreamServiceError("Ungültiger Hostname in EL_STREAM_PUBLIC_URL.")
-    return f"https://{host}:{PORT}"
-
+    if parsed.scheme == "http" and host.lower() != "localhost":
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError as exc:
+            raise StreamServiceError("HTTP ist nur für localhost oder eine private LAN-IP erlaubt. Für öffentliche Hostnamen HTTPS verwenden.") from exc
+        if not (address.is_private or address.is_loopback or address.is_link_local):
+            raise StreamServiceError("HTTP ist aus Sicherheitsgründen nur für private LAN-Adressen erlaubt.")
+    return f"{parsed.scheme}://{host}:{PORT}"
 
 def _download_binary(target: Path) -> None:
     if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == SCRMUX_SHA256:
@@ -74,11 +85,16 @@ def _download_binary(target: Path) -> None:
         raise
 
 
-def _write_config(data_dir: Path, domain: str) -> None:
+def _write_config(data_dir: Path, domain: str, use_tls: bool) -> None:
     config = data_dir / "config.yml"
+    import re
+    tls_value = "true" if use_tls else "false"
     if config.exists():
         text = config.read_text(encoding="utf-8")
-        import re
+        if re.search(r"(?m)^tls\s*:", text):
+            text = re.sub(r"(?m)^tls\s*:.*$", f"tls: {tls_value}", text)
+        else:
+            text += f"\ntls: {tls_value}\n"
         if re.search(r"(?m)^domain\s*:", text):
             text = re.sub(r"(?m)^domain\s*:.*$", f'domain: "{domain}"', text)
         else:
@@ -100,7 +116,7 @@ def _write_config(data_dir: Path, domain: str) -> None:
     mcp_secret = secrets.token_urlsafe(48)
     config.write_text(
         "listen: 0.0.0.0:8081\n"
-        "tls: true\n"
+        f"tls: {tls_value}\n"
         f'domain: "{domain}"\n'
         f'jwt_secret: "{jwt_secret}"\n'
         f'mcp_secret: "{mcp_secret}"\n'
@@ -115,7 +131,6 @@ def _write_config(data_dir: Path, domain: str) -> None:
         "  - stun:stun.l.google.com:19302\n",
         encoding="utf-8",
     )
-
 
 def _port_open() -> bool:
     with socket.socket() as sock:
@@ -143,7 +158,8 @@ def ensure_stream_service() -> str:
     data_dir = root / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     _download_binary(binary)
-    _write_config(data_dir, domain)
+    use_tls = public_url.startswith("https://")
+    _write_config(data_dir, domain, use_tls)
 
     sdk = os.getenv("EL_ANDROID_SDK_ROOT") or os.getenv("ANDROID_SDK_ROOT") or os.getenv("ANDROID_HOME")
     if sdk:
@@ -156,8 +172,11 @@ def ensure_stream_service() -> str:
     if not _port_open() and not _scrmux_process_running():
         log = root / "scrmux.log"
         with log.open("ab") as output:
+            command = [str(binary), "-D", str(data_dir), "--listen", f"0.0.0.0:{PORT}", "--domain", domain]
+            if use_tls:
+                command.append("--tls")
             proc = subprocess.Popen(
-                [str(binary), "-D", str(data_dir), "--listen", f"0.0.0.0:{PORT}", "--tls", "--domain", domain],
+                command,
                 cwd=str(root),
                 stdout=output,
                 stderr=subprocess.STDOUT,
