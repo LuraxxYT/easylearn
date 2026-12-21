@@ -65,8 +65,9 @@ echo.
 echo Windows virtualization check:
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; if($f){Write-Host ('Hyper-V: '+$f.State)}else{Write-Host 'Hyper-V is not available on this Windows edition.'}; Get-CimInstance Win32_Processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled"
 echo.
-echo Note: the current EasyLearn worker has telemetry and stop hooks only.
-echo The Android VM create/boot driver is not implemented yet.
+echo Windows workers can use the Hyper-V adapter.
+echo You must provide a local Android-compatible ISO image.
+echo The first guest boot still requires installing Android inside the VM.
 echo.
 
 set /p "EL_MASTER_URL=Master URL (example http://100.93.177.6:8000): "
@@ -76,11 +77,14 @@ if not defined EL_MASTER_URL (echo Master URL is required. & pause & exit /b 1)
 if not defined EL_NODE_ID (echo Node ID is required. & pause & exit /b 1)
 if not defined EL_NODE_TOKEN (echo Node token is required. & pause & exit /b 1)
 
-set "EL_VM_DRIVER=none"
+set "EL_VM_DRIVER=hyperv"
+set /p "EL_ANDROID_ISO=Full path to Android-compatible ISO (example E:\EasyLearn\android.iso): "
+if not defined EL_ANDROID_ISO (echo Android ISO path is required. & pause & exit /b 1)
+if not exist "%EL_ANDROID_ISO%" (echo ISO file not found. & pause & exit /b 1)
+set /p "EL_HYPERV_SWITCH=Hyper-V virtual switch name (leave blank to create without network): "
 echo.
-echo Driver is set to none because no tested VM provisioning adapter exists yet.
-echo Do not set hyperv until the matching VM adapter has been implemented and tested.
-echo Starting worker. Keep this window open.
+echo Hyper-V driver selected. VM jobs will create a Gen-1 VM with configured RAM and disk.
+echo Keep this window open. Run this script as Administrator or a Hyper-V Administrator.
 echo.
 ".venv\Scripts\python.exe" worker\agent.py
 pause
