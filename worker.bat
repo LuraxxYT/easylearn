@@ -20,7 +20,7 @@ where py >nul 2>nul
 if errorlevel 1 (
   echo Installing Python 3.11...
   winget install --id Python.Python.3.11 -e --source winget --accept-package-agreements --accept-source-agreements
-  if errorlevel 1 echo Python installation failed. & pause & exit /b 1
+  if errorlevel 1 (echo Python installation failed. & pause & exit /b 1)
 )
 where git >nul 2>nul
 if errorlevel 1 (
@@ -45,21 +45,21 @@ set "INSTALL_DIR=%USERPROFILE%\EasyLearn"
 if exist "%INSTALL_DIR%\.git" (
   echo Updating existing EasyLearn checkout...
   git -C "%INSTALL_DIR%" pull --ff-only
-  if errorlevel 1 echo Git update failed. & pause & exit /b 1
+  if errorlevel 1 (echo Git update failed. & pause & exit /b 1)
 ) else (
   echo Downloading EasyLearn from GitHub...
   git clone https://github.com/LuraxxYT/easylearn.git "%INSTALL_DIR%"
-  if errorlevel 1 echo Git clone failed. & pause & exit /b 1
+  if errorlevel 1 (echo Git clone failed. & pause & exit /b 1)
 )
 
 cd /d "%INSTALL_DIR%"
 echo Creating Python environment...
 py -3.11 -m venv .venv
-if errorlevel 1 echo Could not create Python environment. & pause & exit /b 1
+if errorlevel 1 (echo Could not create Python environment. & pause & exit /b 1)
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-if errorlevel 1 echo pip upgrade failed. & pause & exit /b 1
+if errorlevel 1 (echo pip upgrade failed. & pause & exit /b 1)
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
-if errorlevel 1 echo Dependency installation failed. & pause & exit /b 1
+if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
 
 echo.
 echo Windows virtualization check:
@@ -72,9 +72,9 @@ echo.
 set /p "EL_MASTER_URL=Master URL (example http://100.93.177.6:8000): "
 set /p "EL_NODE_ID=Node ID from Admin Panel: "
 set /p "EL_NODE_TOKEN=One-time node token from Admin Panel: "
-if not defined EL_MASTER_URL echo Master URL is required. & pause & exit /b 1
-if not defined EL_NODE_ID echo Node ID is required. & pause & exit /b 1
-if not defined EL_NODE_TOKEN echo Node token is required. & pause & exit /b 1
+if not defined EL_MASTER_URL (echo Master URL is required. & pause & exit /b 1)
+if not defined EL_NODE_ID (echo Node ID is required. & pause & exit /b 1)
+if not defined EL_NODE_TOKEN (echo Node token is required. & pause & exit /b 1)
 
 set "EL_VM_DRIVER=none"
 echo.
