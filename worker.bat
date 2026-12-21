@@ -62,12 +62,9 @@ if errorlevel 1 (echo pip upgrade failed. & pause & exit /b 1)
 if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
 
 echo.
-echo Windows virtualization check:
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue; if($f){Write-Host ('Hyper-V: '+$f.State)}else{Write-Host 'Hyper-V is not available on this Windows edition.'}; Get-CimInstance Win32_Processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled"
-echo.
-echo Windows workers can use the Hyper-V adapter.
-echo You must provide a local Android-compatible ISO image.
-echo The first guest boot still requires installing Android inside the VM.
+echo Windows Android virtualization check:
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -ErrorAction SilentlyContinue; if($f){Write-Host ('WHPX: '+$f.State)}else{Write-Host 'WHPX feature not detected.'}; Get-CimInstance Win32_Processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled"
+echo The setup script enables WHPX when possible and requests a restart if needed.
 echo.
 
 set /p "EL_MASTER_URL=Master URL (example http://100.93.177.6:8000): "
