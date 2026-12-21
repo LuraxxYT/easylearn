@@ -17,7 +17,7 @@ RESERVE_DEFAULT = int(os.getenv("EL_RESERVE_RAM_MB", "4096"))
 VM_DISK_GB_DEFAULT = int(os.getenv("EL_VM_DISK_GB", "32"))
 IDLE_SECONDS = int(os.getenv("EL_IDLE_MINUTES", "10")) * 60
 CODE_ALPHABET = string.ascii_uppercase + string.digits
-app = FastAPI(title="EasyLearn", version="0.1.0")
+app = FastAPI(title="EasyLearn", version="0.3.0")
 
 @contextmanager
 def db():
@@ -55,7 +55,7 @@ def init():
         CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, name TEXT NOT NULL, os TEXT NOT NULL,
           gpu TEXT NOT NULL DEFAULT 'unknown', driver TEXT NOT NULL DEFAULT 'none',
           token_hash TEXT NOT NULL, total_mb INTEGER NOT NULL DEFAULT 0, available_mb INTEGER NOT NULL DEFAULT 0,
-          cpu REAL NOT NULL DEFAULT 0, gpu_name TEXT NOT NULL DEFAULT '', online INTEGER NOT NULL DEFAULT 0,
+          cpu REAL NOT NULL DEFAULT 0, gpu_name TEXT NOT NULL DEFAULT '', storage_path TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'worker', online INTEGER NOT NULL DEFAULT 0,
           last_seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE NOT NULL,
           enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
@@ -65,6 +65,9 @@ def init():
         CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL REFERENCES users(id),
           created_at INTEGER NOT NULL);
         """)
+        node_columns = {r["name"] for r in c.execute("PRAGMA table_info(nodes)")}
+        if "storage_path" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''")
+        if "role" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
         if not c.execute("SELECT id FROM admins WHERE id=1").fetchone():
             c.execute("INSERT INTO admins(id,password_hash) VALUES(1,?)", (pw_hash(ADMIN_PASSWORD),))
         for k,v in {"vm_ram_mb":str(VM_RAM_DEFAULT),"reserve_mb":str(RESERVE_DEFAULT),"disk_gb":str(VM_DISK_GB_DEFAULT)}.items():
@@ -119,6 +122,11 @@ class ConnectIn(BaseModel): code: str = Field(min_length=16,max_length=16)
 class NodeCreate(BaseModel):
     name: str = Field(min_length=1,max_length=80)
     os: str = Field(pattern="^(windows|linux)$")
+    storage_path: str = Field(min_length=1,max_length=500)
+    role: str = Field(default="worker",pattern="^(master|worker)$")
+
+class NodeStorageIn(BaseModel):
+    storage_path: str = Field(min_length=1,max_length=500)
 class Heartbeat(BaseModel):
     total_mb: int = Field(ge=512)
     available_mb: int = Field(ge=0)
@@ -156,7 +164,7 @@ def admin_logout(request: Request, response: Response):
 def overview(request: Request):
     require_admin(request)
     with db() as c:
-        nodes=[dict(x) for x in c.execute("SELECT id,name,os,gpu,gpu_name,driver,total_mb,available_mb,cpu,online,last_seen,version FROM nodes")]
+        nodes=[dict(x) for x in c.execute("SELECT id,name,os,gpu,gpu_name,driver,storage_path,role,total_mb,available_mb,cpu,online,last_seen,version FROM nodes")]
         users=[dict(x) for x in c.execute("SELECT id,label,enabled,created_at FROM users ORDER BY created_at DESC")]
         sessions=[dict(x) for x in c.execute("SELECT * FROM sessions ORDER BY created_at DESC")]
         queue=[dict(x) for x in c.execute("SELECT q.id,u.label,q.created_at FROM queue q JOIN users u ON u.id=q.user_id ORDER BY q.created_at")]
@@ -165,9 +173,30 @@ def overview(request: Request):
 
 @app.post("/api/admin/nodes")
 def create_node(data: NodeCreate, request: Request):
-    require_admin(request); nid=secrets.token_hex(12); token=secrets.token_urlsafe(36)
-    with db() as c: c.execute("INSERT INTO nodes(id,name,os,token_hash) VALUES(?,?,?,?)",(nid,data.name,data.os,digest(token)))
+    require_admin(request)
+    if data.role == "master": raise HTTPException(400,"Use the dedicated master registration button.")
+    nid=secrets.token_hex(12); token=secrets.token_urlsafe(36)
+    with db() as c: c.execute("INSERT INTO nodes(id,name,os,token_hash,storage_path,role) VALUES(?,?,?,?,?,?)",(nid,data.name,data.os,digest(token),data.storage_path,"worker"))
     return {"id":nid,"token":token,"warning":"Copy this token now. It cannot be retrieved again."}
+
+@app.post("/api/admin/master")
+def create_master(request: Request):
+    require_admin(request)
+    nid=secrets.token_hex(12); token=secrets.token_urlsafe(36)
+    with db() as c:
+        if c.execute("SELECT 1 FROM nodes WHERE role='master'").fetchone(): raise HTTPException(409,"Master node already exists.")
+        c.execute("INSERT INTO nodes(id,name,os,token_hash,storage_path,role) VALUES(?,?,?,?,?,?)",(nid,"Master","windows",digest(token),r"E:\\EasyLearn\\VMs","master"))
+    return {"id":nid,"token":token,"storage_path":r"E:\\EasyLearn\\VMs","warning":"Save this token now; it is shown only once."}
+
+@app.post("/api/admin/nodes/{node_id}/storage")
+def update_node_storage(node_id: str, data: NodeStorageIn, request: Request):
+    require_admin(request)
+    with db() as c:
+        node=c.execute("SELECT role FROM nodes WHERE id=?",(node_id,)).fetchone()
+        if not node: raise HTTPException(404,"Node not found")
+        if node["role"]=="master": raise HTTPException(400,"Master storage is fixed to E:\\EasyLearn\\VMs.")
+        c.execute("UPDATE nodes SET storage_path=? WHERE id=?",(data.storage_path,node_id))
+    return {"ok":True,"storage_path":data.storage_path}
 
 @app.post("/api/admin/users")
 def create_user(data: UserCreate, request: Request):
@@ -221,9 +250,10 @@ def node_work(node_id: str, x_node_token: str=Header(default="")):
     with db() as c:
         rows=c.execute("SELECT * FROM sessions WHERE node_id=? AND status='requested'",(node_id,)).fetchall()
         stopping=c.execute("SELECT id FROM sessions WHERE node_id=? AND status='stopping'",(node_id,)).fetchall()
+        node=c.execute("SELECT storage_path FROM nodes WHERE id=?",(node_id,)).fetchone()
         for r in rows: c.execute("UPDATE sessions SET status='starting' WHERE id=?",(r["id"],))
-    # A node agent must acknowledge only after its real hypervisor successfully creates the guest.
-    return {"jobs":[dict(x) for x in rows],"stop_jobs":[x["id"] for x in stopping]}
+    jobs=[{**dict(x),"storage_path":node["storage_path"]} for x in rows]
+    return {"jobs":jobs,"stop_jobs":[x["id"] for x in stopping]}
 
 @app.post("/api/node/{node_id}/session/{session_id}/status")
 def node_session_status(node_id: str, session_id: str, status: str, x_node_token: str=Header(default="")):
@@ -261,4 +291,4 @@ def activity(session_id: str):
     return {"ok":True}
 
 @app.get("/api/health")
-def health(): return {"ok":True,"service":"EasyLearn","version":"0.2.0"}
+def health(): return {"ok":True,"service":"EasyLearn","version":"0.3.0"}
