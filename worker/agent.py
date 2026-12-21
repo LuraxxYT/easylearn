@@ -65,10 +65,10 @@ def start_guest(job, progress=None):
     target.mkdir(parents=True,exist_ok=True)
     if DRIVER == "redroid" and platform.system() == "Linux":
         from redroid import start
-        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]),progress=progress)
+        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
     if DRIVER == "android-emulator" and platform.system() == "Windows":
         from android_emulator import start
-        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
+        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]),progress=progress)
     if DRIVER == "hyperv" and platform.system() == "Windows":
         from hyperv import create_and_start
         return create_and_start(session_id,storage,int(job["ram_mb"]),int(job["disk_gb"]))
