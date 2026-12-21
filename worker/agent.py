@@ -1,5 +1,6 @@
 """EasyLearn node telemetry agent. No fake VM starts: a real hypervisor driver is required."""
 import os, time, platform, subprocess
+from pathlib import Path
 import psutil, httpx
 
 MASTER=os.environ["EL_MASTER_URL"].rstrip("/")
@@ -50,6 +51,15 @@ def main():
                         client.post(f"{MASTER}/api/node/{NODE_ID}/session/{session_id}/status?status=stopped",headers={"X-Node-Token":NODE_TOKEN}).raise_for_status()
                     except Exception as stop_exc:
                         print("EasyLearn VM stop error:", stop_exc)
+                for job in jobs:
+                    storage = job.get("storage_path", "")
+                    if not storage:
+                        raise RuntimeError("No VM storage path configured for this node.")
+                    target = Path(storage)
+                    if not target.is_absolute():
+                        raise RuntimeError("VM storage path must be absolute: " + storage)
+                    target.mkdir(parents=True, exist_ok=True)
+                    print("VM storage ready:", target)
                 if jobs and DRIVER=="none":
                     for job in jobs:
                         client.post(f"{MASTER}/api/node/{NODE_ID}/session/{job['id']}/status?status=failed",headers={"X-Node-Token":NODE_TOKEN})
