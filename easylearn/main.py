@@ -46,7 +46,6 @@ def pw_check(value: str, stored: str) -> bool:
 
 def init():
     if len(APP_SECRET) < 32: raise RuntimeError("EL_APP_SECRET must be at least 32 characters.")
-    if not ADMIN_PASSWORD: raise RuntimeError("Set EL_ADMIN_PASSWORD before first startup.")
     with db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY CHECK(id=1), password_hash TEXT NOT NULL);
@@ -69,6 +68,7 @@ def init():
         if "storage_path" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''")
         if "role" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
         if not c.execute("SELECT id FROM admins WHERE id=1").fetchone():
+            if not ADMIN_PASSWORD: raise RuntimeError("Set EL_ADMIN_PASSWORD for the first startup.")
             c.execute("INSERT INTO admins(id,password_hash) VALUES(1,?)", (pw_hash(ADMIN_PASSWORD),))
         for k,v in {"vm_ram_mb":str(VM_RAM_DEFAULT),"reserve_mb":str(RESERVE_DEFAULT),"disk_gb":str(VM_DISK_GB_DEFAULT)}.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",(k,v))
