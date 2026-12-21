@@ -124,8 +124,8 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     with log.open("ab") as output:
         proc = subprocess.Popen(
             [str(emulator), "-avd", name, "-port", str(port), "-memory", str(ram_mb),
-             "-gpu", "host", "-no-boot-anim", "-no-snapshot-save",
-             "-grpc", f"127.0.0.1:{port+1}"],
+             "-gpu", "host", "-no-window", "-no-boot-anim", "-no-snapshot-save",
+             "-grpc", f"127.0.0.1:{port+1}", "-grpc-use-token"],
             cwd=str(_sdk_root() / "emulator"), stdout=output, stderr=subprocess.STDOUT,
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
