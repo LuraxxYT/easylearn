@@ -77,14 +77,17 @@ if not defined EL_MASTER_URL (echo Master URL is required. & pause & exit /b 1)
 if not defined EL_NODE_ID (echo Node ID is required. & pause & exit /b 1)
 if not defined EL_NODE_TOKEN (echo Node token is required. & pause & exit /b 1)
 
-set "EL_VM_DRIVER=hyperv"
-set /p "EL_ANDROID_ISO=Full path to Android-compatible ISO (example E:\EasyLearn\android.iso): "
-if not defined EL_ANDROID_ISO (echo Android ISO path is required. & pause & exit /b 1)
-if not exist "%EL_ANDROID_ISO%" (echo ISO file not found. & pause & exit /b 1)
-set /p "EL_HYPERV_SWITCH=Hyper-V virtual switch name (leave blank to create without network): "
+set "EL_VM_DRIVER=android-emulator"
+set "EL_ANDROID_SDK_ROOT=%LOCALAPPDATA%\Android\Sdk"
 echo.
-echo Hyper-V driver selected. VM jobs will create a Gen-1 VM with configured RAM and disk.
-echo Keep this window open. Run this script as Administrator or a Hyper-V Administrator.
+echo EasyLearn uses the Windows Android Emulator (WHPX), not Docker or Linux.
+echo Android Studio and the Android 35 Play Store image are required.
+echo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "worker\setup-android-emulator.ps1" -SdkRoot "%EL_ANDROID_SDK_ROOT%"
+if errorlevel 1 (echo Android Emulator setup failed. & pause & exit /b 1)
+echo.
+echo Android Emulator selected. RAM and data-partition size are set per EasyLearn user.
+echo Keep this window open while this worker is online.
 echo.
 ".venv\Scripts\python.exe" worker\agent.py
 pause
