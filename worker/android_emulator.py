@@ -168,27 +168,33 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     lines += [f"hw.ramSize={ram_mb}", f"disk.dataPartition.size={disk_gb}G", "hw.gpu.enabled=yes", "hw.gpu.mode=host"]
     config.write_text("\n".join(lines) + "\n", encoding="utf-8")
     pid_file = avd_dir / "easylearn.pid"
+    existing_pid = None
     if pid_file.exists():
         try:
             pid = int(pid_file.read_text().strip())
-            if subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout.find(str(pid)) >= 0:
-                return name
+            tasklist = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+            if f'"{pid}"' in tasklist:
+                existing_pid = pid
         except Exception:
             pass
+
     port = _port(vm_id)
-    if not _free(port) or not _free(port + 1):
-        raise AndroidEmulatorError(f"Android Emulator port conflict for {name} (ports {port}/{port+1}).")
-    log = avd_dir / "emulator.log"
-    with log.open("ab") as output:
-        proc = subprocess.Popen(
-            [str(emulator), "-avd", name, "-port", str(port), "-memory", str(ram_mb),
-             "-gpu", "host", "-no-window", "-no-boot-anim", "-no-snapshot-save",
-             "-grpc", f"127.0.0.1:{port+1}", "-grpc-use-token"],
-            cwd=str(_sdk_root() / "emulator"), stdout=output, stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        )
-    pid_file.write_text(str(proc.pid), encoding="ascii")
     serial = f"emulator-{port}"
+    proc = None
+    if existing_pid is None:
+        if not _free(port) or not _free(port + 1):
+            raise AndroidEmulatorError(f"Android Emulator port conflict for {name} (ports {port}/{port+1}).")
+        log = avd_dir / "emulator.log"
+        with log.open("ab") as output:
+            proc = subprocess.Popen(
+                [str(emulator), "-avd", name, "-port", str(port), "-memory", str(ram_mb),
+                 "-gpu", "host", "-no-window", "-no-boot-anim", "-no-snapshot-save",
+                 "-grpc", f"127.0.0.1:{port+1}", "-grpc-use-token"],
+                cwd=str(_sdk_root() / "emulator"), stdout=output, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+        pid_file.write_text(str(proc.pid), encoding="ascii")
+
     try:
         _run([str(_tool("adb")), "start-server"], timeout=30)
         _run([str(_tool("adb")), "-s", serial, "wait-for-device"], timeout=180)
@@ -197,18 +203,22 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
             try:
                 if _adb(serial, "shell", "getprop", "sys.boot_completed", timeout=10).strip() == "1":
                     _adb(serial, "shell", "settings", "put", "system", "screen_off_timeout", "2147483647")
+                    _ensure_aurora(serial, avd_dir)
                     return name
+            except AndroidEmulatorError:
+                raise
             except Exception:
                 pass
-            if proc.poll() is not None:
+            if proc is not None and proc.poll() is not None:
                 raise AndroidEmulatorError(f"Android Emulator exited during boot. See {log}.")
             time.sleep(3)
-        raise AndroidEmulatorError(f"Android boot timed out. See {log}.")
+        raise AndroidEmulatorError("Android boot timed out.")
     except Exception:
-        try:
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=20)
-        except Exception:
-            pass
+        if proc is not None:
+            try:
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=20)
+            except Exception:
+                pass
         raise
 
 
