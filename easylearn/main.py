@@ -50,6 +50,7 @@ def init():
     with db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY CHECK(id=1), password_hash TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS admin_sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, name TEXT NOT NULL, os TEXT NOT NULL,
           gpu TEXT NOT NULL DEFAULT 'unknown', driver TEXT NOT NULL DEFAULT 'none',
@@ -75,7 +76,12 @@ def startup(): init()
 
 def require_admin(request: Request):
     token = request.cookies.get("el_admin", "")
-    if not token or ADMIN_SESSIONS.get(token, 0) < ts(): raise HTTPException(401, "Admin login required")
+    if not token: raise HTTPException(401, "Admin login required")
+    with db() as c:
+        row = c.execute("SELECT expires_at FROM admin_sessions WHERE token_hash=?", (digest(token),)).fetchone()
+        if not row or row["expires_at"] < ts():
+            c.execute("DELETE FROM admin_sessions WHERE token_hash=?", (digest(token),))
+            raise HTTPException(401, "Admin login required")
 
 def node_auth(node_id: str, token: str):
     with db() as c:
@@ -90,7 +96,14 @@ def capacity(c, node):
     by_ram = max(0, (int(node["total_mb"]) - reserve) // ram)
     return max(0, by_ram - running)
 
+def expire_idle_sessions(c):
+    # Keep disconnected sessions reserved for ten minutes, then request a node-side shutdown.
+    cutoff = ts() - IDLE_SECONDS
+    c.execute("UPDATE sessions SET status='idle' WHERE status='running' AND last_active<?", (cutoff,))
+    c.execute("UPDATE sessions SET status='stopping' WHERE status='idle' AND last_active<?", (cutoff - IDLE_SECONDS,))
+
 def schedule_waiting(c):
+    expire_idle_sessions(c)
     waiting = c.execute("SELECT q.id queue_id,q.user_id FROM queue q ORDER BY q.created_at").fetchall()
     for q in waiting:
         nodes = c.execute("SELECT * FROM nodes WHERE online=1 ORDER BY (available_mb - cpu*20) DESC").fetchall()
@@ -129,13 +142,15 @@ def home():
 def admin_login(data: LoginIn, request: Request, response: Response):
     with db() as c: saved=c.execute("SELECT password_hash FROM admins WHERE id=1").fetchone()[0]
     if not pw_check(data.password,saved): raise HTTPException(401,"Invalid password")
-    token=secrets.token_urlsafe(32); ADMIN_SESSIONS[token]=ts()+8*3600
+    token=secrets.token_urlsafe(32)
+    with db() as c: c.execute("INSERT INTO admin_sessions(token_hash,expires_at) VALUES(?,?)",(digest(token),ts()+8*3600))
     response.set_cookie("el_admin",token,httponly=True,samesite="strict",secure=(request.url.scheme == "https"),max_age=8*3600)
     return {"ok":True}
 
 @app.post("/api/admin/logout")
 def admin_logout(request: Request, response: Response):
     token=request.cookies.get("el_admin",""); ADMIN_SESSIONS.pop(token,None)
+    with db() as c: c.execute("DELETE FROM admin_sessions WHERE token_hash=?",(digest(token),))
     response.delete_cookie("el_admin"); return {"ok":True}
 
 @app.get("/api/admin/overview")
@@ -188,12 +203,14 @@ def change_password(data: LoginIn, request: Request):
     if len(data.password)<14: raise HTTPException(400,"Use at least 14 characters.")
     with db() as c: c.execute("UPDATE admins SET password_hash=? WHERE id=1",(pw_hash(data.password),))
     ADMIN_SESSIONS.clear()
+    with db() as c: c.execute("DELETE FROM admin_sessions")
     return {"ok":True,"message":"Password changed; log in again."}
 
 @app.post("/api/node/{node_id}/heartbeat")
 def heartbeat(node_id: str, data: Heartbeat, x_node_token: str=Header(default="")):
     node_auth(node_id,x_node_token)
     with db() as c:
+        expire_idle_sessions(c)
         c.execute("""UPDATE nodes SET total_mb=?,available_mb=?,cpu=?,gpu_name=?,gpu=?,driver=?,online=1,last_seen=?,version=? WHERE id=?""",
           (data.total_mb,data.available_mb,data.cpu,data.gpu_name,data.gpu,data.driver,ts(),data.version,node_id))
         schedule_waiting(c)
@@ -204,9 +221,10 @@ def node_work(node_id: str, x_node_token: str=Header(default="")):
     node_auth(node_id,x_node_token)
     with db() as c:
         rows=c.execute("SELECT * FROM sessions WHERE node_id=? AND status='requested'",(node_id,)).fetchall()
+        stopping=c.execute("SELECT id FROM sessions WHERE node_id=? AND status='stopping'",(node_id,)).fetchall()
         for r in rows: c.execute("UPDATE sessions SET status='starting' WHERE id=?",(r["id"],))
     # A node agent must acknowledge only after its real hypervisor successfully creates the guest.
-    return {"jobs":[dict(x) for x in rows]}
+    return {"jobs":[dict(x) for x in rows],"stop_jobs":[x["id"] for x in stopping]}
 
 @app.post("/api/node/{node_id}/session/{session_id}/status")
 def node_session_status(node_id: str, session_id: str, status: str, x_node_token: str=Header(default="")):
@@ -244,4 +262,4 @@ def activity(session_id: str):
     return {"ok":True}
 
 @app.get("/api/health")
-def health(): return {"ok":True,"service":"EasyLearn","version":"0.1.0"}
+def health(): return {"ok":True,"service":"EasyLearn","version":"0.2.0"}
