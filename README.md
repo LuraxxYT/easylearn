@@ -16,15 +16,19 @@ Initial control-plane implementation for a mixed Windows/Linux Android-cloud clu
 - Windows/Linux worker telemetry agent reports RAM, CPU and detected display adapter.
 - Optional Git updater script for both master and workers. It fast-forwards from the configured GitHub branch and installs Python requirements.
 
-## Current limitations (important)
-This is still an **early functional prototype**, not a complete Android cloud gaming platform:
-1. The Windows Hyper-V adapter creates and boots a Generation-1 VM from a local ISO and creates a 32-GiB dynamic VHDX (or the configured disk size). The Android installer must be completed manually inside the VM on first boot.
-2. There is no verified automatic Android ISO downloader yet. Set `EL_ANDROID_ISO` to an ISO you have already obtained and verified.
-3. There is no browser video stream, WebRTC media gateway, Android input bridge, or ten-finger touch support yet. The current browser only submits the access code and reports queue/session status.
-4. Linux KVM/libvirt provisioning is not implemented. Linux workers must not be configured as VM-capable yet.
-5. The Hyper-V adapter has not been validated on every Windows/ISO combination. Test with one disposable VM before exposing the service to other users.
+## Current status and limitations
 
-The Hyper-V worker preserves the guest VHDX when it powers a VM off after the idle timeout. GPU detection is telemetry only; GPU passthrough/virtualization is hardware-, driver- and hypervisor-dependent. Do not expose the current HTTP master API directly to the public internet; use a properly configured HTTPS reverse proxy and authentication boundary first. 
+This is an early functional prototype. Windows workers now use the native Android Emulator with WHPX; Linux Redroid remains a separate optional path.
+
+- **First Android boot:** EasyLearn creates a persistent Android 35 Google APIs x86_64 AVD. It downloads only the Aurora Store APK from the requested official Aurora OSS URL, verifies its APK signing certificate against Aurora's published SHA-256 fingerprint, installs it, verifies package `com.aurora.store`, and launches it. EasyLearn does not sideload any other user app. Android's own system apps remain part of the base image.
+- **Per-user resources:** RAM and Android data-partition size are applied to each persistent AVD. Disk sizing is configured in the AVD; strict host-side storage quota enforcement has not been independently validated.
+- **Browser streaming:** Windows workers download a pinned Scrmux v2.7.0 release, verify its SHA-256, and start it locally with HTTPS. Scrmux uses the worker's ADB server and provides browser WebRTC video/audio and remote input, including multi-touch, keyboard, mouse and gamepad. Each worker allows one active Android Emulator at a time so its streaming device list remains unambiguous.
+- **First streaming login:** The first time the stream page opens, create a private Scrmux account at the linked service. This is a separate login from the 16-character EasyLearn code. Scrmux is a separate AGPL-3.0 component, not an Android app.
+- **Network:** The worker setup asks for an HTTPS URL reachable from the browser. The service uses a local TLS certificate and WebRTC UDP ports 51200-51210. A browser may require accepting/trusting the certificate. The default STUN server is for direct connectivity; remote networks behind restrictive NAT may need a TURN server.
+- **Touch count and games:** Scrmux supports multi-touch, but ten simultaneous contacts and individual game compatibility have not yet been validated on the target Windows hardware.
+- **GPU:** Host GPU acceleration is requested by the Android Emulator, but game performance depends on the GPU, Windows driver and WHPX configuration. It is not equivalent to BlueStacks and is not guaranteed for every game.
+- **Linux:** Linux KVM/libvirt provisioning is not implemented. Linux Redroid remains a separate optional driver.
+- **Security:** Keep EasyLearn and Scrmux on a trusted private network or behind a properly configured HTTPS access boundary. The Scrmux account is separate from EasyLearn authentication; anyone with access to that account can see devices attached to that worker.
 
 ## Master setup (Windows PowerShell)
 Clone this repository to `C:\EasyLearn`, then:
@@ -76,7 +80,7 @@ The master is not special: it contributes capacity only after its local worker a
 
 - Run `master.bat` on the Windows master. It installs Git and Python 3.11 through winget if needed, clones/updates this repository, creates a virtual environment, installs Python requirements, checks the E: drive and Windows virtualization support, then starts the FastAPI master.
 - In the admin panel, register the master node. Then run `worker.bat` on the master itself and enter the master URL, node ID and one-time node token. This starts its local telemetry agent.
-- Run `worker.bat` on each Windows worker and enter that worker's credentials from the admin panel. The script asks for a local Android-compatible ISO path and an optional Hyper-V virtual switch name.
+- Run `worker.bat` on each Windows worker and enter that worker's credentials from the admin panel. It downloads the Android command-line tools, installs the Android Emulator, ADB, Build-Tools and Android 35 Google APIs image, then asks for the HTTPS stream URL reachable from the browser.
 - Linux workers can run `bash worker-linux.sh` after installing Git, Python 3.11+, and the distribution's KVM/libvirt packages.
 
-The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Windows Hypervisor Platform. The master launcher stores its app secret in the ignored `data/app_secret.txt` file so user-code hashes remain valid after restarts. The Windows worker launcher selects the native Android Emulator adapter and installs the required SDK packages after Android Studio's command-line tools are available. Enable Windows Hypervisor Platform (WHPX) in Windows Features and enable CPU virtualization in BIOS.
+The launchers download/update source code from this repository and install Python dependencies. Windows package installation uses winget and may require confirmation or a new terminal session. They do not silently enable Windows Hypervisor Platform. The master launcher stores its app secret in the ignored `data/app_secret.txt` file so user-code hashes remain valid after restarts. The Windows worker launcher selects the native Android Emulator adapter and automatically downloads the official Android command-line tools with SHA-256 verification. Enable Windows Hypervisor Platform (WHPX) in Windows Features and enable CPU virtualization in BIOS. The first boot installs only Aurora Store as an additional Android app; the browser stream is provided by the separate Scrmux Windows service.
