@@ -67,7 +67,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFe
 echo The setup script enables WHPX when possible and requests a restart if needed.
 echo.
 
-set /p "EL_MASTER_URL=Master URL (example http://100.93.177.6:8000): "
+set /p "EL_MASTER_URL=PRIVATE Master URL via Tailscale (example http://100.x.y.z:8000): "
 set /p "EL_NODE_ID=Node ID from Admin Panel: "
 set /p "EL_NODE_TOKEN=One-time node token from Admin Panel: "
 if not defined EL_MASTER_URL (echo Master URL is required. & pause & exit /b 1)
