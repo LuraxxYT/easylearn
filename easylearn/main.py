@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Request, Response, Header
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,7 @@ VM_DISK_GB_DEFAULT = int(os.getenv("EL_VM_DISK_GB", "32"))
 IDLE_SECONDS = int(os.getenv("EL_IDLE_MINUTES", "10")) * 60
 CODE_ALPHABET = string.ascii_uppercase + string.digits
 app = FastAPI(title="EasyLearn", version="0.3.0")
+app.mount("/static", StaticFiles(directory=ROOT / "web" / "static"), name="static")
 
 @contextmanager
 def db():
