@@ -3,7 +3,17 @@ import os, time, platform, subprocess
 from pathlib import Path
 import psutil, httpx
 
-MASTER=os.environ["EL_MASTER_URL"].rstrip("/")
+from urllib.parse import urlsplit
+
+_master_raw = os.environ["EL_MASTER_URL"].strip().rstrip("/")
+if not _master_raw.startswith(("http://", "https://")):
+    _master_raw = "http://" + _master_raw
+_master_parts = urlsplit(_master_raw)
+if not _master_parts.hostname:
+    raise RuntimeError("EL_MASTER_URL ist ungültig. Beispiel: http://192.168.178.35:8000")
+if _master_parts.port is None:
+    _master_raw = f"{_master_parts.scheme}://{_master_parts.netloc}:8000{_master_parts.path}"
+MASTER = _master_raw.rstrip("/")
 NODE_ID=os.environ["EL_NODE_ID"]
 NODE_TOKEN=os.environ["EL_NODE_TOKEN"]
 NODE_VERSION=os.getenv("EL_VERSION","dev")
