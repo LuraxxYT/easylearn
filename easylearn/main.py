@@ -148,13 +148,13 @@ class Heartbeat(BaseModel):
     version: str = "dev"
 class UserCreate(BaseModel):
     label: str = Field(default="User",max_length=80)
-    vm_ram_mb: int | None = Field(default=None,ge=512,le=65536)
+    vm_ram_mb: int | None = Field(default=None,ge=2048,le=65536)
     vm_disk_gb: int | None = Field(default=None,ge=8,le=512)
 class UserResourcesIn(BaseModel):
-    vm_ram_mb: int | None = Field(default=None,ge=512,le=65536)
+    vm_ram_mb: int | None = Field(default=None,ge=2048,le=65536)
     vm_disk_gb: int | None = Field(default=None,ge=8,le=512)
 class SettingsIn(BaseModel):
-    vm_ram_mb: int = Field(ge=512,le=65536)
+    vm_ram_mb: int = Field(ge=2048,le=65536)
     reserve_mb: int = Field(ge=512,le=262144)
     disk_gb: int = Field(default=32,ge=8,le=512)
 
