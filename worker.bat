@@ -41,15 +41,17 @@ if errorlevel 1 (
   exit /b 1
 )
 
-set "INSTALL_DIR=%USERPROFILE%\EasyLearn"
+set "INSTALL_DIR=%~dp0"
+for %%I in ("%INSTALL_DIR%.") do set "INSTALL_DIR=%%~fI"
 if exist "%INSTALL_DIR%\.git" (
   echo Updating existing EasyLearn checkout...
   git -C "%INSTALL_DIR%" pull --ff-only
   if errorlevel 1 (echo Git update failed. & pause & exit /b 1)
 ) else (
-  echo Downloading EasyLearn from GitHub...
-  git clone https://github.com/LuraxxYT/easylearn.git "%INSTALL_DIR%"
-  if errorlevel 1 (echo Git clone failed. & pause & exit /b 1)
+  echo ERROR: This worker.bat must be placed inside the EasyLearn project folder.
+  echo Expected project files and the .git folder beside worker.bat.
+  pause
+  exit /b 1
 )
 
 cd /d "%INSTALL_DIR%"
