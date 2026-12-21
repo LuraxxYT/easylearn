@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 VM_RE = __import__("re").compile(r"^[0-9a-f]{32}$")
-SYSTEM_IMAGE = "system-images;android-35;google_apis_playstore;x86_64"
+SYSTEM_IMAGE = "system-images;android-35;google_apis;x86_64"
 
 
 class AndroidEmulatorError(RuntimeError):
@@ -98,7 +98,7 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     sdkmanager_cmd = str(sdkmanager)
     _run([sdkmanager_cmd, "--licenses"], timeout=300) if os.getenv("EL_ACCEPT_ANDROID_LICENSES") == "1" else None
     # Fail with a useful message rather than silently downloading packages on every boot.
-    image_dir = _sdk_root() / "system-images" / "android-35" / "google_apis_playstore" / "x86_64"
+    image_dir = _sdk_root() / "system-images" / "android-35" / "google_apis" / "x86_64"
     if not image_dir.is_dir() or not ( _sdk_root() / "emulator" / "emulator.exe").is_file():
         raise AndroidEmulatorError("Android SDK packages missing. Run the EasyLearn Windows Android setup to install emulator, platform-tools and Android 35 Play Store x86_64 image.")
     if not avd_dir.is_dir():
