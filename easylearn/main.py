@@ -67,6 +67,9 @@ def init():
         node_columns = {r["name"] for r in c.execute("PRAGMA table_info(nodes)")}
         if "storage_path" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''")
         if "role" not in node_columns: c.execute("ALTER TABLE nodes ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
+        user_columns = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
+        if "vm_ram_mb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_ram_mb INTEGER")
+        if "vm_disk_gb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_disk_gb INTEGER")
         if not c.execute("SELECT id FROM admins WHERE id=1").fetchone():
             if not ADMIN_PASSWORD: raise RuntimeError("Set EL_ADMIN_PASSWORD for the first startup.")
             c.execute("INSERT INTO admins(id,password_hash) VALUES(1,?)", (pw_hash(ADMIN_PASSWORD),))
@@ -92,12 +95,14 @@ def node_auth(node_id: str, token: str):
     if not row or not hmac.compare_digest(row["token_hash"], digest(token)):
         raise HTTPException(401, "Invalid node credentials")
 
-def capacity(c, node):
+def capacity(c, node, requested_ram_mb=None):
     reserve = int(c.execute("SELECT value FROM settings WHERE key='reserve_mb'").fetchone()[0])
-    ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
-    running = c.execute("SELECT COUNT(*) n FROM sessions WHERE node_id=? AND status IN ('requested','starting','running','idle','stopping')", (node["id"],)).fetchone()["n"]
-    by_ram = max(0, (int(node["total_mb"]) - reserve) // ram)
-    return max(0, by_ram - running)
+    default_ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
+    used = c.execute("SELECT COALESCE(SUM(ram_mb),0) mb FROM sessions WHERE node_id=? AND status IN ('requested','starting','running','idle','stopping')", (node["id"],)).fetchone()["mb"]
+    free_mb = max(0, int(node["total_mb"]) - reserve - int(used))
+    if requested_ram_mb is not None:
+        return 1 if free_mb >= requested_ram_mb else 0
+    return free_mb // default_ram
 
 def expire_idle_sessions(c):
     # Keep disconnected sessions reserved for ten minutes, then request a node-side shutdown.
@@ -108,11 +113,14 @@ def schedule_waiting(c):
     expire_idle_sessions(c)
     waiting = c.execute("SELECT q.id queue_id,q.user_id FROM queue q ORDER BY q.created_at").fetchall()
     for q in waiting:
+        user = c.execute("SELECT vm_ram_mb,vm_disk_gb FROM users WHERE id=?", (q["user_id"],)).fetchone()
+        default_ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
+        default_disk = int(c.execute("SELECT value FROM settings WHERE key='disk_gb'").fetchone()[0])
+        ram = int(user["vm_ram_mb"] or default_ram)
+        disk = int(user["vm_disk_gb"] or default_disk)
         nodes = c.execute("SELECT * FROM nodes WHERE online=1 ORDER BY (available_mb - cpu*20) DESC").fetchall()
-        chosen = next((n for n in nodes if capacity(c,n)>0), None)
+        chosen = next((n for n in nodes if capacity(c,n,ram)>0), None)
         if not chosen: break
-        ram = int(c.execute("SELECT value FROM settings WHERE key='vm_ram_mb'").fetchone()[0])
-        disk = int(c.execute("SELECT value FROM settings WHERE key='disk_gb'").fetchone()[0])
         sid = secrets.token_hex(16)
         c.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?)",(sid,q["user_id"],chosen["id"],"requested",ts(),ts(),ram,disk))
         c.execute("DELETE FROM queue WHERE id=?", (q["queue_id"],))
@@ -135,7 +143,10 @@ class Heartbeat(BaseModel):
     gpu: str = "integrated"
     driver: str = "none"
     version: str = "dev"
-class UserCreate(BaseModel): label: str = Field(default="User",max_length=80)
+class UserCreate(BaseModel):
+    label: str = Field(default="User",max_length=80)
+    vm_ram_mb: int | None = Field(default=None,ge=512,le=65536)
+    vm_disk_gb: int | None = Field(default=None,ge=8,le=512)
 class SettingsIn(BaseModel):
     vm_ram_mb: int = Field(ge=512,le=65536)
     reserve_mb: int = Field(ge=512,le=262144)
@@ -165,7 +176,7 @@ def overview(request: Request):
     require_admin(request)
     with db() as c:
         nodes=[dict(x) for x in c.execute("SELECT id,name,os,gpu,gpu_name,driver,storage_path,role,total_mb,available_mb,cpu,online,last_seen,version FROM nodes")]
-        users=[dict(x) for x in c.execute("SELECT id,label,enabled,created_at FROM users ORDER BY created_at DESC")]
+        users=[dict(x) for x in c.execute("SELECT id,label,enabled,created_at,vm_ram_mb,vm_disk_gb FROM users ORDER BY created_at DESC")]
         sessions=[dict(x) for x in c.execute("SELECT * FROM sessions ORDER BY created_at DESC")]
         queue=[dict(x) for x in c.execute("SELECT q.id,u.label,q.created_at FROM queue q JOIN users u ON u.id=q.user_id ORDER BY q.created_at")]
         settings={x["key"]:int(x["value"]) for x in c.execute("SELECT * FROM settings")}
@@ -203,8 +214,10 @@ def create_user(data: UserCreate, request: Request):
     require_admin(request)
     code="".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
     uid=secrets.token_hex(12)
-    with db() as c: c.execute("INSERT INTO users VALUES(?,?,?,?,?)",(uid,data.label,digest(code),1,ts()))
-    return {"id":uid,"label":data.label,"code":code}
+    with db() as c:
+        c.execute("INSERT INTO users(id,label,code_hash,enabled,created_at,vm_ram_mb,vm_disk_gb) VALUES(?,?,?,?,?,?,?)",
+                  (uid,data.label,digest(code),1,ts(),data.vm_ram_mb,data.vm_disk_gb))
+    return {"id":uid,"label":data.label,"code":code,"vm_ram_mb":data.vm_ram_mb,"vm_disk_gb":data.vm_disk_gb}
 
 @app.post("/api/admin/users/{user_id}/enabled")
 def toggle_user(user_id: str, enabled: bool, request: Request):
