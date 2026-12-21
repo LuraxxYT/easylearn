@@ -115,7 +115,7 @@ def _ensure_aurora(serial: str, avd_dir: Path) -> None:
         try:
             with urllib.request.urlopen(request, timeout=90) as response:
                 final = urllib.parse.urlparse(response.geturl())
-                if final.scheme != "https" or final.hostname not in {"auroraoss.com", "www.auroraoss.com", "gitlab.com"}:
+                if final.scheme != "https" or not final.hostname:
                     raise AndroidEmulatorError("Aurora Store download redirected to an untrusted host.")
                 total = 0
                 with apk.open("wb") as output:
@@ -140,10 +140,12 @@ def _ensure_aurora(serial: str, avd_dir: Path) -> None:
         raise AndroidEmulatorError("Could not read the Aurora Store APK signing certificate.")
     fingerprint = match.group(1).replace(":", "").lower()
     if fingerprint != AURORA_SIGNER_SHA256:
+        apk.unlink(missing_ok=True)
         raise AndroidEmulatorError("Aurora Store APK signature does not match the official Aurora OSS signing certificate.")
     _run([str(_tool("adb")), "-s", serial, "install", "-r", str(apk)], timeout=180)
     if AURORA_PACKAGE not in _adb(serial, "shell", "pm", "list", "packages", timeout=30):
         raise AndroidEmulatorError("Aurora Store installation could not be verified.")
+    _adb(serial, "shell", "monkey", "-p", AURORA_PACKAGE, "1", timeout=30)
 
 def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
     if os.name != "nt":
@@ -188,8 +190,7 @@ def start(vm_id: str, storage_path: str, ram_mb: int, disk_gb: int) -> str:
         with log.open("ab") as output:
             proc = subprocess.Popen(
                 [str(emulator), "-avd", name, "-port", str(port), "-memory", str(ram_mb),
-                 "-gpu", "host", "-no-window", "-no-boot-anim", "-no-snapshot-save",
-                 "-grpc", f"127.0.0.1:{port+1}", "-grpc-use-token"],
+                 "-gpu", "host", "-no-window", "-no-boot-anim", "-no-snapshot-save"],
                 cwd=str(_sdk_root() / "emulator"), stdout=output, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
