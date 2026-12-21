@@ -53,14 +53,17 @@ if exist "%INSTALL_DIR%\.git" (
 )
 
 cd /d "%INSTALL_DIR%"
-echo Creating Python environment...
-py -3.11 -m venv .venv
-if errorlevel 1 (echo Could not create Python environment. & pause & exit /b 1)
-".venv\Scripts\python.exe" -m pip install --upgrade pip
-if errorlevel 1 (echo pip upgrade failed. & pause & exit /b 1)
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
-if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
-
+if exist ".venv\Scripts\python.exe" (
+  echo Reusing existing Python environment...
+) else (
+  echo Creating Python environment...
+  py -3.11 -m venv .venv
+  if errorlevel 1 (echo Could not create Python environment. & pause & exit /b 1)
+  ".venv\Scripts\python.exe" -m pip install --upgrade pip
+  if errorlevel 1 (echo pip upgrade failed. & pause & exit /b 1)
+  ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+  if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
+)
 echo.
 echo Windows Android virtualization check:
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -ErrorAction SilentlyContinue; $cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; Write-Host ('WHPX: '+$(if($f){$f.State}else{'not detected'})); if($cs.HypervisorPresent){Write-Host 'CPU virtualization: YES - Hyper-V hypervisor is running.'} elseif($cpu.VirtualizationFirmwareEnabled){Write-Host 'CPU virtualization: YES - firmware virtualization is enabled.'} else {Write-Host 'CPU virtualization: UNKNOWN - firmware flag is inconclusive; not reported as FALSE.'}"
