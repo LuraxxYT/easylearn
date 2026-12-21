@@ -54,7 +54,7 @@ def stop_guest(vm_id, session_id=None):
     else:
         raise RuntimeError("No compatible hypervisor adapter configured for this OS/driver")
 
-def start_guest(job):
+def start_guest(job, progress=None):
     session_id=job["id"]
     storage=job.get("storage_path","")
     if not storage:
@@ -65,7 +65,7 @@ def start_guest(job):
     target.mkdir(parents=True,exist_ok=True)
     if DRIVER == "redroid" and platform.system() == "Linux":
         from redroid import start
-        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
+        return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]),progress=progress)
     if DRIVER == "android-emulator" and platform.system() == "Windows":
         from android_emulator import start
         return start(job.get("vm_id", session_id),storage,int(job["ram_mb"]),int(job["disk_gb"]))
@@ -101,13 +101,25 @@ def main():
                     except Exception as exc:
                         print("EasyLearn VM stop error:",exc)
                 for job in work.get("jobs", []):
+                    def report_progress(percent, stage, error=""):
+                        try:
+                            client.post(
+                                f"{MASTER}/api/node/{NODE_ID}/session/{job['id']}/progress",
+                                json={"progress":int(percent),"stage":str(stage)[:160],"error":str(error)[:1000]},
+                                headers=headers,
+                            ).raise_for_status()
+                        except Exception as report_error:
+                            print("Could not report VM progress:",report_error)
                     try:
-                        name=start_guest(job)
+                        report_progress(6,"Worker bereitet die Android-VM vor")
+                        name=start_guest(job,progress=report_progress)
                         print("EasyLearn VM started:",name)
                         _status(client,job["id"],"running")
                     except Exception as exc:
                         print("EasyLearn VM start error:",exc)
-                        try: _status(client,job["id"],"failed")
+                        try:
+                            report_progress(0,"VM-Erstellung fehlgeschlagen",str(exc))
+                            _status(client,job["id"],"failed")
                         except Exception as status_exc: print("Could not report failed job:",status_exc)
             except Exception as exc:
                 print("EasyLearn heartbeat error:",exc)
