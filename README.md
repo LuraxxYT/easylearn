@@ -18,6 +18,9 @@ Initial control-plane implementation for a mixed Windows/Linux Android-cloud clu
 
 ## Current status and limitations
 
+**Windows startup order:** `master.bat` stops the `WsScrcpyWeb` service and switches it to Manual startup so it cannot take port 8000 before EasyLearn. After Uvicorn has bound port 8000, the FastAPI startup hook starts `WsScrcpyWeb`; the panel then falls back to port 8001. Start `worker.bat` only after the master is available. Run `master.bat` elevated if Windows denies permission to change or stop the service.
+
+
 This is an early functional prototype. Windows workers now use the native Android Emulator with WHPX; Linux Redroid remains a separate optional path.
 
 - **First Android boot:** EasyLearn creates a persistent Android 35 Google APIs x86_64 AVD. It downloads only the Aurora Store APK from the requested official Aurora OSS URL, verifies its APK signing certificate against Aurora's published SHA-256 fingerprint, installs it, verifies package `com.aurora.store`, and launches it. EasyLearn does not sideload any other user app. Android's own system apps remain part of the base image.
