@@ -87,12 +87,12 @@ echo On first Android boot, EasyLearn installs Aurora Store as the only extra ap
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "worker\setup-android-emulator.ps1" -SdkRoot "%EL_ANDROID_SDK_ROOT%"
 if errorlevel 1 (echo Android Emulator setup failed. & pause & exit /b 1)
-set /p "EL_STREAM_PUBLIC_URL=Browser-accessible HTTPS stream URL (example https://192.168.178.35:8081): "
-if not defined EL_STREAM_PUBLIC_URL set "EL_STREAM_PUBLIC_URL=https://localhost:8081"
+set /p "EL_STREAM_PUBLIC_URL=Browser-accessible ws-scrcpy-web panel URL (example http://localhost:8001): "
+if not defined EL_STREAM_PUBLIC_URL set "EL_STREAM_PUBLIC_URL=http://localhost:8001"
 echo.
-echo Browser streaming will use Scrmux over authenticated HTTPS.
-echo First time only: open the stream page and create your private Scrmux account.
-echo Android RAM and data-partition size are set per EasyLearn user.
+echo Browser streaming will use the separately installed ws-scrcpy-web panel.
+echo No separate Scrmux account is used. Keep ws-scrcpy-web running on this worker.
+echo The panel URL must be reachable from each browser that uses EasyLearn.
 echo Keep this window open while this worker is online.
 echo.
 ".worker-venv\Scripts\python.exe" worker\agent.py
