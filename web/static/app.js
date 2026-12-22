@@ -20,7 +20,9 @@ async function pollSession(sessionId,code){
       $("#progress-detail").textContent="Android ist bereit. Die Streaming-Oberfläche wird direkt hier in EasyLearn geladen …";
       if(s.stream_url){
         const frame=$("#stream-frame");
-        const target=s.stream_url.replace(/\/$/,"")+"/";
+        const streamAddress=new URL(s.stream_url,window.location.href);
+        if(["localhost","127.0.0.1","[::1]","::1"].includes(streamAddress.hostname.toLowerCase())) streamAddress.hostname=window.location.hostname;
+        const target=streamAddress.href.replace(/\/?$/,"/");
         if(frame.dataset.src!==target){frame.src=target;frame.dataset.src=target}
         $("#stream-container").hidden=false;
       }else{
@@ -117,7 +119,7 @@ if(streamFullscreenButton){
   });
   document.addEventListener("fullscreenchange",()=>{
     const active=!!document.fullscreenElement;
-    streamFullscreenButton.textContent=active?"⛶ Vollbild verlassen":"⛶ Vollbild";
-    streamFullscreenButton.setAttribute("aria-label",active?"Vollbild verlassen":"Android im Vollbild öffnen");
+    streamFullscreenButton.textContent="⛶";
+    streamFullscreenButton.setAttribute("aria-label",active?"Vollbild aktiv":"Android im Vollbild öffnen");
   });
 }
