@@ -92,7 +92,25 @@ def init():
 ADMIN_SESSIONS: dict[str,int] = {}
 LOGIN_FAILURES: dict[str,list[int]] = {}
 @app.on_event("startup")
-def startup(): init()
+def startup():
+    init()
+    # Uvicorn has already bound the master socket before the application startup hook.
+    # Start ws-scrcpy-web only now, so it detects port 8000 as occupied and falls back to 8001.
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                 "Start-Service -Name 'WsScrcpyWeb' -ErrorAction Stop; "
+                 "(Get-Service -Name 'WsScrcpyWeb' -ErrorAction Stop).WaitForStatus('Running', [TimeSpan]::FromSeconds(30)); "
+                 "Write-Output 'ws-scrcpy-web started after EasyLearn master.'"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40,
+            )
+            if result.returncode == 0:
+                print(result.stdout.strip() or "ws-scrcpy-web started after EasyLearn master.")
+            else:
+                print("ws-scrcpy-web could not be started:", (result.stderr or result.stdout).strip()[-1500:])
+        except Exception as exc:
+            print("ws-scrcpy-web startup warning:", exc)
 
 def require_admin(request: Request):
     token = request.cookies.get("el_admin", "")
