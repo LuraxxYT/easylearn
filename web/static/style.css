@@ -6,3 +6,5 @@
 #stream-container{position:relative;width:96vw;max-width:1600px;left:50%;transform:translateX(-50%);margin:24px 0;text-align:left}
 #stream-container iframe{width:100%;height:calc(100vh - 190px);min-height:620px;max-height:none;display:block}
 @media(max-width:700px){#stream-container{width:96vw}#stream-container iframe{height:78vh;min-height:480px}}
+
+.stream-actions{display:flex;align-items:center;gap:12px}.stream-actions button{padding:9px 14px;font-size:13px}.stream-panel:fullscreen{width:100vw;height:100vh;max-width:none;margin:0;padding:12px;border:0;border-radius:0;background:#090d18;display:flex;flex-direction:column}.stream-panel:fullscreen .stream-heading{flex:0 0 auto}.stream-panel:fullscreen iframe{width:100%;height:calc(100vh - 55px);min-height:0;flex:1;border-radius:8px}#stream-frame:fullscreen{width:100vw;height:100vh;max-height:100vh;border:0;background:#000}
