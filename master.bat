@@ -117,7 +117,7 @@ set "EL_MASTER_URL=http://127.0.0.1:8000"
 
 echo.
 echo Preparing ws-scrcpy-web to start AFTER EasyLearn Master...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=Get-Service -Name 'WsScrcpyWeb' -ErrorAction SilentlyContinue; if($s){ Set-Service -Name 'WsScrcpyWeb' -StartupType Manual; if($s.Status -eq 'Running'){ Stop-Service -Name 'WsScrcpyWeb' -Force; $s.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(20)) }; Write-Host 'ws-scrcpy-web set to Manual and stopped. EasyLearn will start it after binding port 8000.' } else { Write-Host 'ws-scrcpy-web service not installed; skipping.' }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $s=Get-Service -Name 'WsScrcpyWeb' -ErrorAction SilentlyContinue; if($s){ Set-Service -Name 'WsScrcpyWeb' -StartupType Manual; if($s.Status -eq 'Running'){ Stop-Service -Name 'WsScrcpyWeb' -Force; $s.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(20)) }; Write-Host 'ws-scrcpy-web set to Manual and stopped. EasyLearn will start it after binding port 8000.' } else { Write-Host 'ws-scrcpy-web service not installed; skipping.' }"
 if errorlevel 1 (echo WARNING: Could not prepare ws-scrcpy-web startup order. & pause & exit /b 1)
 
 echo.
