@@ -81,6 +81,7 @@ def init():
         if "vm_ram_mb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_ram_mb INTEGER")
         if "vm_disk_gb" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_disk_gb INTEGER")
         if "vm_id" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN vm_id TEXT")
+        if "delete_pending" not in user_columns: c.execute("ALTER TABLE users ADD COLUMN delete_pending INTEGER NOT NULL DEFAULT 0")
         for row in c.execute("SELECT id FROM users WHERE vm_id IS NULL").fetchall():
             c.execute("UPDATE users SET vm_id=? WHERE id=?", (secrets.token_hex(16), row["id"]))
         if not c.execute("SELECT id FROM admins WHERE id=1").fetchone():
@@ -288,6 +289,25 @@ def create_user(data: UserCreate, request: Request):
                   (uid,data.label,digest(code),1,ts(),data.vm_ram_mb,data.vm_disk_gb,vm_id))
     return {"id":uid,"label":data.label,"code":code,"vm_ram_mb":data.vm_ram_mb,"vm_disk_gb":data.vm_disk_gb}
 
+@app.delete("/api/admin/users/{user_id}")
+def delete_user(user_id: str, request: Request):
+    require_admin(request)
+    with db() as c:
+        user = c.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(404, "User not found")
+        c.execute("UPDATE users SET enabled=0, delete_pending=1 WHERE id=?", (user_id,))
+        c.execute("DELETE FROM queue WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM user_sessions WHERE user_id=?", (user_id,))
+        c.execute("""UPDATE sessions SET status='stopping',stage='Benutzerkonto wird gelöscht'
+                     WHERE user_id=? AND status IN ('requested','starting','running','idle')""", (user_id,))
+        active = c.execute("SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle','stopping')", (user_id,)).fetchone()["n"]
+        if active:
+            return {"ok": True, "pending": True, "message": "Android-VM wird beendet. Das Benutzerkonto wird anschließend gelöscht."}
+        c.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM users WHERE id=?", (user_id,))
+    return {"ok": True, "pending": False}
+
 @app.post("/api/admin/users/{user_id}/resources")
 def update_user_resources(user_id: str, data: UserResourcesIn, request: Request):
     require_admin(request)
@@ -357,11 +377,19 @@ def node_session_status(node_id: str, session_id: str, status: str, x_node_token
     node_auth(node_id,x_node_token)
     if status not in {"running","failed","stopped"}: raise HTTPException(400,"Unsupported status")
     with db() as c:
+        session = c.execute("SELECT user_id FROM sessions WHERE id=? AND node_id=?", (session_id,node_id)).fetchone()
         final_progress = 100 if status == "running" else 0
         final_stage = "Android ist bereit" if status == "running" else ("VM-Erstellung fehlgeschlagen" if status == "failed" else "Android wurde beendet")
         cur=c.execute("UPDATE sessions SET status=?,last_active=?,progress=?,stage=? WHERE id=? AND node_id=?",
                       (status,ts(),final_progress,final_stage,session_id,node_id))
         if not cur.rowcount: raise HTTPException(404,"Session not found")
+        if status in {"stopped","failed"} and session:
+            user = c.execute("SELECT delete_pending FROM users WHERE id=?", (session["user_id"],)).fetchone()
+            if user and user["delete_pending"]:
+                active = c.execute("SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle','stopping')", (session["user_id"],)).fetchone()["n"]
+                if not active:
+                    c.execute("DELETE FROM sessions WHERE user_id=?", (session["user_id"],))
+                    c.execute("DELETE FROM users WHERE id=?", (session["user_id"],))
         schedule_waiting(c)
     return {"ok":True}
 
