@@ -1,6 +1,6 @@
 """Browser streaming adapter for the externally managed ws-scrcpy-web panel.
 
-EasyLearn does not install, download, or launch a second streaming server.
+EasyLearn only connects to the already-running streaming panel.
 The panel must already be running on the worker and share the host ADB server.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def ensure_stream_service() -> str:
-    """Wait for the separately installed ws-scrcpy-web panel; never launch Scrmux."""
+    """Wait for the separately installed ws-scrcpy-web panel; never launch another server."""
     if os.name != "nt":
         raise StreamServiceError("ws-scrcpy-web ist in diesem Worker-Setup für Windows vorgesehen.")
     public_url = _public_url()
