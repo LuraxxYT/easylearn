@@ -34,3 +34,5 @@ html:fullscreen .phone-device{width:100%;height:100%;min-height:0;padding:0;bord
 html:fullscreen .phone-notch,html:fullscreen .phone-home-indicator{display:none}
 html:fullscreen .phone-device iframe{height:100%;border-radius:0}
 @media(max-width:600px){.phone-device{width:min(100%,440px);height:80vh;min-height:480px;border-width:6px;border-radius:34px;padding:23px 6px 17px}.phone-device iframe{border-radius:24px}}
+
+html:fullscreen #stream-container .stream-heading{display:none!important}
