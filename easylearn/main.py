@@ -52,6 +52,7 @@ def init():
         c.executescript("""
         CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY CHECK(id=1), password_hash TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS user_sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, name TEXT NOT NULL, os TEXT NOT NULL,
           gpu TEXT NOT NULL DEFAULT 'unknown', driver TEXT NOT NULL DEFAULT 'none',
@@ -101,6 +102,22 @@ def require_admin(request: Request):
         if not row or row["expires_at"] < ts():
             c.execute("DELETE FROM admin_sessions WHERE token_hash=?", (digest(token),))
             raise HTTPException(401, "Admin login required")
+
+def require_user_session(request: Request) -> str:
+    token = request.cookies.get("el_user", "")
+    if not token:
+        raise HTTPException(401, "EasyLearn-Anmeldung erforderlich")
+    token_hash = digest(token)
+    with db() as c:
+        row = c.execute("SELECT user_id,expires_at FROM user_sessions WHERE token_hash=?", (token_hash,)).fetchone()
+        if not row or row["expires_at"] < ts():
+            c.execute("DELETE FROM user_sessions WHERE token_hash=?", (token_hash,))
+            raise HTTPException(401, "EasyLearn-Sitzung abgelaufen. Bitte erneut anmelden.")
+        user = c.execute("SELECT enabled FROM users WHERE id=?", (row["user_id"],)).fetchone()
+        if not user or not user["enabled"]:
+            c.execute("DELETE FROM user_sessions WHERE token_hash=?", (token_hash,))
+            raise HTTPException(403, "EasyLearn-Zugang ist gesperrt.")
+        return row["user_id"]
 
 def node_auth(node_id: str, token: str):
     with db() as c:
@@ -331,11 +348,20 @@ def node_session_status(node_id: str, session_id: str, status: str, x_node_token
     return {"ok":True}
 
 @app.post("/api/connect")
-def connect_user(data: ConnectIn):
+def connect_user(data: ConnectIn, request: Request, response: Response):
     code = data.code
     with db() as c:
         user=c.execute("SELECT * FROM users WHERE code_hash=?",(digest(code.strip().upper()),)).fetchone()
         if not user or not user["enabled"]: raise HTTPException(403,"Invalid or disabled code")
+        existing_token = request.cookies.get("el_user", "")
+        existing = c.execute("SELECT user_id,expires_at FROM user_sessions WHERE token_hash=?", (digest(existing_token),)).fetchone() if existing_token else None
+        if not existing or existing["user_id"] != user["id"] or existing["expires_at"] < ts():
+            if existing_token:
+                c.execute("DELETE FROM user_sessions WHERE token_hash=?", (digest(existing_token),))
+            token = secrets.token_urlsafe(32)
+            expires = ts() + 12 * 3600
+            c.execute("INSERT INTO user_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", (digest(token), user["id"], expires))
+            response.set_cookie("el_user", token, httponly=True, samesite="strict", secure=(request.url.scheme == "https"), max_age=12*3600, path="/")
         active=c.execute("SELECT * FROM sessions WHERE user_id=? AND status IN ('requested','starting','running','idle')",(user["id"],)).fetchone()
         if active:
             c.execute("UPDATE sessions SET last_active=?,status=CASE WHEN status='idle' THEN 'running' ELSE status END WHERE id=?",(ts(),active["id"]))
@@ -364,18 +390,30 @@ def node_session_progress(node_id: str, session_id: str, data: SessionProgress, 
     return {"ok":True}
 
 @app.get("/api/session/{session_id}")
-def session_status(session_id: str):
+def session_status(session_id: str, request: Request):
+    user_id = require_user_session(request)
     with db() as c:
         row=c.execute("""SELECT s.id,s.status,s.progress,s.stage,s.error,n.stream_url
-                         FROM sessions s LEFT JOIN nodes n ON n.id=s.node_id WHERE s.id=?""",(session_id,)).fetchone()
+                         FROM sessions s LEFT JOIN nodes n ON n.id=s.node_id
+                         WHERE s.id=? AND s.user_id=?""",(session_id,user_id)).fetchone()
         if not row: raise HTTPException(404,"Session not found")
         return dict(row)
 
 @app.post("/api/session/{session_id}/activity")
-def activity(session_id: str):
+def activity(session_id: str, request: Request):
+    user_id = require_user_session(request)
     with db() as c:
-        cur=c.execute("UPDATE sessions SET last_active=?,status='running' WHERE id=? AND status IN ('running','idle')",(ts(),session_id))
+        cur=c.execute("UPDATE sessions SET last_active=?,status='running' WHERE id=? AND user_id=? AND status IN ('running','idle')",(ts(),session_id,user_id))
         if not cur.rowcount: raise HTTPException(404,"Session unavailable")
+    return {"ok":True}
+
+@app.post("/api/logout")
+def user_logout(request: Request, response: Response):
+    token = request.cookies.get("el_user", "")
+    if token:
+        with db() as c:
+            c.execute("DELETE FROM user_sessions WHERE token_hash=?", (digest(token),))
+    response.delete_cookie("el_user", path="/", httponly=True, samesite="strict")
     return {"ok":True}
 
 @app.post("/api/admin/android-image")
