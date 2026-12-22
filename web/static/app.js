@@ -105,20 +105,25 @@ if(adminPanel){
 if($("#image-status")) setInterval(()=>{if($("#panel")&&!$("#panel").hidden) refreshAndroidImage()},5000);
 
 
-// Fullscreen control for the embedded Android stream.
+// Fullscreen control: fullscreen the whole EasyLearn player, not the cross-origin iframe.
 const streamFullscreenButton=$("#stream-fullscreen");
 if(streamFullscreenButton){
   streamFullscreenButton.addEventListener("click",async()=>{
-    const frame=$("#stream-frame");
+    const panel=$("#stream-container");
     try{
-      if(document.fullscreenElement){await document.exitFullscreen();}
-      else if(frame.requestFullscreen){await frame.requestFullscreen();}
-      else if(frame.webkitRequestFullscreen){frame.webkitRequestFullscreen();}
-      else {say("Vollbild wird von diesem Browser nicht unterstützt.");}
-    }catch(e){say("Vollbild konnte nicht geöffnet werden: "+e.message);}
+      if(document.fullscreenElement){
+        await document.exitFullscreen();
+      }else if(panel && panel.requestFullscreen){
+        await panel.requestFullscreen();
+      }else{
+        say("Dieser Browser unterstützt den Vollbildmodus hier nicht.");
+      }
+    }catch(e){
+      say("Vollbild fehlgeschlagen: "+(e.message||"Browser hat die Anfrage abgelehnt."));
+    }
   });
   document.addEventListener("fullscreenchange",()=>{
-    const active=!!document.fullscreenElement;
+    const active=document.fullscreenElement===$("#stream-container");
     streamFullscreenButton.textContent=active?"⛶ Vollbild verlassen":"⛶ Vollbild";
     streamFullscreenButton.setAttribute("aria-label",active?"Vollbild verlassen":"Android im Vollbild öffnen");
   });
