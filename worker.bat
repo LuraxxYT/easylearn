@@ -91,7 +91,7 @@ set /p "EL_STREAM_PUBLIC_URL=Browser-accessible ws-scrcpy-web panel URL (example
 if not defined EL_STREAM_PUBLIC_URL set "EL_STREAM_PUBLIC_URL=http://localhost:8001"
 echo.
 echo Browser streaming will use the separately installed ws-scrcpy-web panel.
-echo No separate Scrmux account is used. Keep ws-scrcpy-web running on this worker.
+echo No separate streaming login is needed when panel login is disabled. Keep ws-scrcpy-web running.
 echo The panel URL must be reachable from each browser that uses EasyLearn.
 echo Keep this window open while this worker is online.
 echo.
