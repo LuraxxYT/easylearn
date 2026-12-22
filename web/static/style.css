@@ -18,3 +18,19 @@ html:fullscreen .hero>:not(#stream-container){display:none!important}
 html:fullscreen #stream-container{display:flex!important;position:fixed;inset:0;width:100vw;height:100vh;max-width:none;margin:0;padding:10px;box-sizing:border-box;transform:none;left:0;top:0;border:0;border-radius:0;background:#000;flex-direction:column;z-index:2147483647}
 html:fullscreen #stream-container .stream-heading{flex:0 0 auto;padding:4px 8px}
 html:fullscreen #stream-frame{display:block;flex:1 1 auto;width:100%;height:calc(100vh - 54px);min-height:0;max-height:none;border:0;border-radius:0;background:#000}
+
+
+/* Smartphone shell around the live Android session. */
+.phone-stage{display:flex;justify-content:center;align-items:center;width:100%;padding:8px 0 18px}
+.phone-device{position:relative;width:min(440px,96vw);height:min(82vh,900px);min-height:560px;padding:27px 8px 20px;overflow:hidden;border:8px solid #263044;border-radius:42px;background:#05070c;box-shadow:0 24px 70px #0009,inset 0 0 0 1px #52617b}
+.phone-notch{position:absolute;z-index:2;top:7px;left:50%;transform:translateX(-50%);width:92px;height:13px;border-radius:0 0 10px 10px;background:#263044;display:flex;align-items:center;justify-content:center}
+.phone-notch span{width:28px;height:4px;border-radius:5px;background:#101722}
+.phone-device iframe{display:block;width:100%;height:100%;min-height:0;border:0;border-radius:27px;background:#000}
+.phone-home-indicator{position:absolute;z-index:2;bottom:6px;left:50%;transform:translateX(-50%);width:104px;height:4px;border-radius:99px;background:#cbd5e1aa;pointer-events:none}
+#stream-container{background:transparent;border:0;box-shadow:none;padding:0}
+#stream-container .stream-heading{max-width:600px;margin:0 auto}
+html:fullscreen .phone-stage{flex:1;min-height:0;padding:0}
+html:fullscreen .phone-device{width:100%;height:100%;min-height:0;padding:0;border:0;border-radius:0;box-shadow:none}
+html:fullscreen .phone-notch,html:fullscreen .phone-home-indicator{display:none}
+html:fullscreen .phone-device iframe{height:100%;border-radius:0}
+@media(max-width:600px){.phone-device{width:min(100%,440px);height:80vh;min-height:480px;border-width:6px;border-radius:34px;padding:23px 6px 17px}.phone-device iframe{border-radius:24px}}
